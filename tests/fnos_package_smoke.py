@@ -28,11 +28,14 @@ for cb in ("install_callback", "upgrade_callback", "config_callback"):
 print("[OK] privilege：root 生命周期脚本（install/upgrade/config 回调齐全）")
 
 resource = json.loads((PKG / "config" / "resource").read_text())
-project = resource["docker-project"]["projects"][0]
-assert project == {"name": "yun139-downloader", "path": "docker"}
+# 容器改由 cmd/main 自己管（要用授权目录生成 override），不能再声明 docker-project，
+# 否则应用中心会用自己的 compose 拉起容器，动态挂载永远不生效
+assert "docker-project" not in resource, resource
 assert [s["name"] for s in resource["data-share"]["shares"]] == ["downloads", "downloads2"]
 assert resource["api-scope"] == ["trim.system.getPlatformConfig"]
-print("[OK] resource：Docker 项目、downloads 共享、平台配置 Scope")
+assert (PKG / "cmd" / "storage.sh").exists()
+assert manifest.get("disable_authorization_path", "").lower() == "false", "要显式声明可访问文件"
+print("[OK] resource：无 docker-project、双共享、授权目录设置已声明")
 
 for wiz in ("install", "config"):
     steps = json.loads((PKG / "wizard" / wiz).read_text())
@@ -58,8 +61,11 @@ print("[OK] compose：镜像版本、端口、双下载目录、授权目录透�
 main = (PKG / "cmd" / "main").read_text()
 assert "CONTAINER_NAME=\"yun139-downloader\"" in main
 assert "State.Running" in main and "exit 3" in main
+assert "storage.sh" in main, "启动前必须先跑 storage.sh 生成挂载"
+assert "compose.override.yaml" in main
 assert (PKG / "cmd" / "main").stat().st_mode & 0o111
-print("[OK] cmd/main：容器状态与可执行权限")
+assert (PKG / "cmd" / "storage.sh").stat().st_mode & 0o111
+print("[OK] cmd/main：自己 up 容器、启动前生成 override")
 
 for name, size in (("ICON.PNG", 64), ("ICON_256.PNG", 256)):
     raw = (PKG / name).read_bytes()

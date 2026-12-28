@@ -63,5 +63,17 @@ fi
 fix_owner "${wizard_download_dir:-}" "主下载目录"
 fix_owner "${wizard_download_dir2:-}" "第二下载目录"
 
+# 授权目录 → compose override，然后拉起容器
+# 本包自己管容器（config/resource 已不再声明 docker-project），平台不会替我们 up
+CMD_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/storage.sh" ]; then
+    bash "$CMD_DIR/storage.sh" || say "授权目录处理异常，继续用现有挂载启动。"
+fi
+if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/main" ]; then
+    if ! bash "$CMD_DIR/main" start; then
+        say "容器启动失败：可在应用中心点「启动」重试，或查看面板「日志与诊断」。"
+    fi
+fi
+
 say "安装后处理完成。启动异常时看「应用中心 → 139 下载器 → 日志」或面板「日志与诊断」。"
 exit 0

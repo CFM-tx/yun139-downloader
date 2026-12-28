@@ -27,7 +27,8 @@ from .yun139 import Yun139Client, Yun139Error
 
 STATIC_DIR = Path(__file__).parent / "static"
 APP_ROOT = Path(__file__).resolve().parent.parent
-state: dict = {"dl": None, "cfg": None, "client": None, "sync": None}
+state: dict = {"dl": None, "cfg": None, "client": None, "sync": None,
+               "download_root_fallback": None}
 # 启动自检结果，/healthz 直接读它，避免每次探活都写探针文件
 PREFLIGHT: dict = {"ok": False, "checks": [], "uid": ""}
 
@@ -47,6 +48,18 @@ async def lifespan(app: FastAPI):
     # 日志落盘：重启后仍能在「日志与诊断」里回看最近事件
     logs.init(cfgmod.DATA_DIR / "app.log")
     # 先自检目录与权限：非 root 运行 + 卷属主不对是最常见的部署故障
+    # 下载目录可能指向一个已经消失的授权目录（用户在应用设置里撤销了授权）：
+    # 先按当前挂载点校正，再跑自检，免得每次重启都报「目录不存在」
+    mounts = preflight.list_mounts()
+    root, replaced = preflight.pick_download_root(cfg["download_root"], mounts)
+    if replaced:
+        cfg["download_root"] = root
+        cfgmod.save(cfg)
+        logs.add("warn", "下载目录不可用，已自动回退",
+                 f"{replaced} 不在容器里（授权可能被撤销），已改用 {root}；可在「设置 → 下载目录」重新选")
+        print(f"[启动] 下载目录 {replaced} 不可用，已回退到 {root}", file=sys.stderr, flush=True)
+    state["download_root_fallback"] = {"from": replaced, "to": root} if replaced else None
+
     report = preflight.run(cfgmod.DATA_DIR, Path(cfg["download_root"]), APP_ROOT)
     PREFLIGHT.clear()
     PREFLIGHT.update(report)
@@ -493,7 +506,8 @@ async def setup(payload: dict = Body(...)):  # noqa: B008
 async def status():
     c = cfg()
     info = {"download_root": c["download_root"], "max_tasks": c["max_tasks"],
-            "threads": c["threads"], "ready": False, "account": ""}
+            "threads": c["threads"], "ready": False, "account": "",
+            "download_root_fallback": state.get("download_root_fallback")}
     client = state["client"]
     try:
         await client.ensure_ready()

@@ -100,6 +100,11 @@ with TestClient(app) as c:
     print("[OK] GET /api/mounts 可列挂载点，数量:", len(mounts["mounts"]))
 
     # 宿主路径在容器内不存在 → 必须报「不存在」，不能再伪装成权限问题
+    # 测试机没有 /downloads，先把落点指到临时目录，避免自动回退把断言带偏
+    r = c.post("/api/config", json={"download_root": str(tmp / "dl")})
+    assert r.json().get("ok") is True, r.text
+    before = c.get("/api/config").json()["download_root"]
+    assert before == str(tmp / "dl"), before
     r = c.post("/api/config", json={"download_root": "/vol3/1000/Downloads/yun139"})
     assert r.status_code == 400, r.text
     assert "不存在该路径" in r.json()["detail"], r.json()
@@ -107,7 +112,7 @@ with TestClient(app) as c:
     assert r.status_code == 400 and "绝对路径" in r.json()["detail"], r.text
     # 失败不能污染内存里的配置（以前 c = cfg() 直接改，400 之后 download_root 就脏了）
     kept = c.get("/api/config").json()["download_root"]
-    assert kept == os.environ["DOWNLOAD_ROOT"], kept
+    assert kept == before, (kept, before)
     print("[OK] /api/config 拒绝宿主路径（文案为不存在）与相对路径，失败不污染配置")
 
     r = c.post("/api/config", json={"sync_interval_min": 45, "sync_max_per_run": 12,

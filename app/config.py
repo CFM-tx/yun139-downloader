@@ -55,10 +55,12 @@ def load() -> dict:
         cfg = dict(DEFAULTS)
         plain = False
         broken = False
+        stored_keys: set[str] = set()
         if CONFIG_PATH.exists():
             try:
                 stored = json.loads(CONFIG_PATH.read_text("utf-8"))
                 if isinstance(stored, dict):
+                    stored_keys = set(stored)
                     cfg.update({k: v for k, v in stored.items() if k in DEFAULTS or k == "recent_shares"})
                     for key in SECRET_KEYS:
                         if cfg.get(key):
@@ -72,13 +74,19 @@ def load() -> dict:
         if plain and not broken:
             # v2.0.x 的 config.json 是明文，升级后首次加载就地加密
             save(cfg)
+        # 环境变量只当「首次安装的默认值」：config.json 里已经有的键一律以面板保存的为准。
+        # 旧行为是每次加载都用 env 覆盖，导致面板改完一重启就变回去（还顺手把 env 值写回配置）。
         for key, env in (("authorization", "YUN139_AUTHORIZATION"),
                          ("mail_cookies", "YUN139_MAIL_COOKIES"),
                          ("username", "YUN139_USERNAME"),
                          ("download_root", "DOWNLOAD_ROOT")):
+            if key in stored_keys:
+                continue
             if os.environ.get(env):
                 cfg[key] = os.environ[env]
         for key, env in (("max_tasks", "MAX_TASKS"), ("threads", "THREADS")):
+            if key in stored_keys:
+                continue
             if os.environ.get(env):
                 try:
                     cfg[key] = max(1, int(os.environ[env]))

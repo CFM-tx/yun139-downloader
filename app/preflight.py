@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -62,6 +63,20 @@ def _unescape_mountinfo(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
 
 
+def _authorized_map() -> dict[str, str]:
+    """cmd/storage.sh 生成的映射表：容器路径 → 宿主路径（授权目录）。"""
+    data_dir = Path(os.environ.get("DATA_DIR", "/data"))
+    try:
+        raw = json.loads((data_dir / "authorized_mounts.json").read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    out = {}
+    for item in raw.get("mounts") or []:
+        if isinstance(item, dict) and item.get("container"):
+            out[str(item["container"])] = str(item.get("host") or "")
+    return out
+
+
 def _authorized_paths() -> list[str]:
     """应用设置里「授权目录」的结果，平台通过 TRIM_DATA_ACCESSIBLE_PATHS 告知（: 分隔）。"""
     raw = (os.environ.get("TRIM_DATA_ACCESSIBLE_PATHS") or "").strip()
@@ -88,6 +103,7 @@ def list_mounts() -> list[dict]:
     # 系统目录本身对「存文件」没有意义，全树跳过；用户自挂的数据盘通常不在这些下面
     system_roots = ("/", "/bin", "/boot", "/etc", "/lib", "/lib64", "/opt", "/root",
                     "/sbin", "/usr", "/var", "/runtime", "/sandboxdata")
+    auth_map = _authorized_map()
     items: list[dict] = []
     seen: set[str] = set()
     for line in text.splitlines():
@@ -110,7 +126,11 @@ def list_mounts() -> list[dict]:
         if not stat.S_ISDIR(st.st_mode):
             continue
         seen.add(path)
-        item = {"path": path, "writable": False, "free_gb": None, "source": "mount"}
+        item = {"path": path, "writable": False, "free_gb": None,
+                "source": auth_map.get(path, ""),
+                "kind": ("authorized" if path in auth_map
+                         else "default" if path in ("/downloads", "/downloads2")
+                         else "custom")}
         try:
             item["free_gb"] = round(shutil.disk_usage(path).free / (1024 ** 3), 1)
         except OSError:
@@ -130,9 +150,9 @@ def list_mounts() -> list[dict]:
         seen.add(p)
         if not os.path.isdir(p):
             items.append({"path": p, "writable": False, "free_gb": None,
-                          "source": "authorized", "state": "missing"})
+                          "source": p, "kind": "missing", "state": "missing"})
             continue
-        item = {"path": p, "writable": False, "free_gb": None, "source": "authorized"}
+        item = {"path": p, "writable": False, "free_gb": None, "source": p, "kind": "custom"}
         try:
             item["free_gb"] = round(shutil.disk_usage(p).free / (1024 ** 3), 1)
         except OSError:
@@ -149,6 +169,37 @@ def list_mounts() -> list[dict]:
     # /data 是应用自己的数据卷，放最前；其余按路径长度+字典序，/downloads、/downloads2 相邻
     items.sort(key=lambda x: (x["path"] != "/data", len(x["path"]), x["path"]))
     return items
+
+
+FALLBACK_ORDER = ("/downloads", "/downloads2", "/data")
+
+
+def pick_download_root(current: str, mounts: list[dict]) -> tuple[str, str | None]:
+    """返回 (可用目录, 被替换掉的旧值)。
+
+    判据是「这个目录此刻真的存在且能写」，而不是「它必须正好是挂载点」——子目录
+    （/downloads/电影）也是合法落点。只有目录消失或写不进去才回退，典型场景是用户
+    在应用设置里撤销了授权，容器重建后 /mnt/authN 没了，配置里还指着它。
+    """
+    def writable(path: str) -> bool:
+        try:
+            fd, probe = tempfile.mkstemp(prefix=".probe-", dir=path)
+            os.close(fd)
+            os.unlink(probe)
+            return True
+        except OSError:
+            return False
+
+    if current and os.path.isdir(current) and writable(current):
+        return current, None
+    for pref in FALLBACK_ORDER:
+        for m in mounts:
+            if m["path"] == pref and m.get("writable"):
+                return pref, current
+    for m in mounts:
+        if m.get("writable"):
+            return m["path"], current
+    return current, None
 
 
 def probe_writable(path: Path, label: str, level: str = FATAL) -> dict:

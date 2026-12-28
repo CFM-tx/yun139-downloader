@@ -179,6 +179,18 @@ async function loadConfig() {
 }
 
 // 容器内真实可选的目录：用户最容易把宿主路径（/vol3/...）填进来，先摆出可选项
+// 下载目录被自动回退时（多半是授权被撤销）在页面上说一声，别让人以为文件下到了别处
+async function checkDownloadFallback() {
+  try {
+    const st = await api('/status');
+    const fb = st && st.download_root_fallback;
+    if (!fb || !fb.from) return;
+    const el = $('cfgDownload');
+    if (el) el.value = fb.to || '';
+    toast(`原下载目录 ${fb.from} 已不可用（授权可能被撤销），已回退到 ${fb.to}`, true);
+  } catch (e) { /* 状态接口失败不影响主流程 */ }
+}
+
 async function loadMounts() {
   const sel = $('cfgDownloadSel');
   if (!sel) return;
@@ -197,7 +209,11 @@ async function loadMounts() {
       o.disabled = true;
     } else {
       const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
-      o.textContent = `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
+      // 授权目录标明「这块盘在宿主上是什么」，用户才敢选
+      const host = m.kind === 'authorized' && m.source ? `${m.source}，` : '';
+      o.textContent = m.kind === 'authorized' && m.source
+        ? `${m.path}（${host}${m.writable ? '可写' : '只读'}${size}）`
+        : `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
       if (!m.writable) o.disabled = true;
     }
     sel.appendChild(o);
@@ -1936,6 +1952,7 @@ document.addEventListener('keydown', e => {
   await loadVersion();
   silentUpdateCheck();
   try { await loadConfig(); } catch (e) { toast(e.message, true); }
+  await checkDownloadFallback();
   await refreshStatus();
   await loadAccount();
   try { await browse('root'); } catch (e) { /* 未登录时由 status 提示 */ }

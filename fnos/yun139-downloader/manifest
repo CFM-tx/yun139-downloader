@@ -2,7 +2,7 @@ appname=yun139-downloader
 version=1.0.1
 display_name=139 下载器
 desc=把移动云盘（139）文件直接下载到飞牛本地盘，支持多线程分段、断点续传、任务队列、分享链接与访问令牌。
-changelog=修复飞牛全新安装后容器反复重启、第二下载目录不可写、第二落点无法在安装界面配置的问题；安装/升级时可直接指定主下载目录与第二下载目录；应用图标改为透明底新图标，深色模式下不再显示白方块；下载设置里的下载目录改为直接选容器里已挂载或已授权的目录，不必手填宿主路径。
+changelog=新增：应用设置里授权的目录现在会真正挂进容器（/mnt/auth0 起顺序挂载），下载设置下拉直接显示「容器路径 ← 宿主路径」；撤销授权后自动回退到可写落点并提示；面板保存的配置不再被环境变量覆盖；拒绝挂载卷根与系统目录。同时保留上一版的安装修复：容器不再无限重启、双下载目录可写、安装向导可选目录。
 source=thirdparty
 platform=all
 maintainer=CFM-tx
@@ -12,4 +12,6 @@ desktop_applaunchname=yun139-downloader.main
 service_port=8500
 checkport=true
 ctl_stop=true
+# 显式声明：应用设置里显示「可访问文件」，用户可授权任意目录
+disable_authorization_path=false
 os_min_version=1.2.0401

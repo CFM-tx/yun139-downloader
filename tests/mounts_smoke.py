@@ -34,6 +34,8 @@ def paths(items):
 
 
 tmp = Path(tempfile.mkdtemp(prefix="mounts-smoke-"))
+# 让授权映射表落在临时目录里，别碰真实 /data
+os.environ["DATA_DIR"] = str(tmp)
 ok_dir = tmp / "ok"
 ok_dir.mkdir()
 ro_dir = tmp / "ro"
@@ -55,16 +57,45 @@ os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = f"{ok_dir}:{ro_dir}:{missing}:{ok_dir
 items = preflight.list_mounts()
 by_path = {i["path"]: i for i in items}
 check("授权目录出现在列表里", str(ok_dir) in by_path)
-check("授权目录标成 authorized", by_path.get(str(ok_dir), {}).get("source") == "authorized")
+check("授权目录标成 custom（没有映射表时）", by_path.get(str(ok_dir), {}).get("kind") == "custom")
 check("授权目录可写", by_path.get(str(ok_dir), {}).get("writable") is True)
 check("只读目录标成不可写", by_path.get(str(ro_dir), {}).get("writable") is False)
 check("未挂载的授权目录标 missing", by_path.get(str(missing), {}).get("state") == "missing")
+check("未挂载的授权目录 kind=missing", by_path.get(str(missing), {}).get("kind") == "missing")
 check("未挂载的授权目录不可写", by_path.get(str(missing), {}).get("writable") is False)
 check("重复路径只列一次", paths(items).count(str(ok_dir)) == 1)
 
 # 3) 非绝对路径、空串要被忽略
 os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = ":relative/path::"
 check("非法路径被忽略", all(i["path"].startswith("/") for i in preflight.list_mounts()))
+
+# 4) 映射表存在时：容器路径标 authorized，并把宿主路径放进 source
+# 用本机真实存在的挂载点（/home/user）冒充 /mnt/auth0：list_mounts 只认 mountinfo 里的挂载
+probe_mount = "/home/user"
+if not any(i["path"] == probe_mount for i in preflight.list_mounts()):
+    print("[SKIP] 本机没有 /home/user 挂载点，跳过映射表校验")
+else:
+    (tmp / "authorized_mounts.json").write_text(
+        '{"mounts":[{"host":"/vol3/1000/Downloads/yun139","container":"/home/user"}]}', "utf-8")
+    os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = ""
+    items = preflight.list_mounts()
+    by_path = {i["path"]: i for i in items}
+    auth = by_path.get("/home/user", {})
+    check("映射表里的容器路径被识别", auth.get("kind") == "authorized", auth)
+    check("source 回填宿主路径", auth.get("source") == "/vol3/1000/Downloads/yun139", auth)
+
+# 5) 下载目录回退：当前值不在挂载里就回退
+mounts = [{"path": "/downloads", "writable": True, "kind": "default"},
+          {"path": "/mnt/auth0", "writable": True, "kind": "authorized"}]
+sub = tmp / "sub"; sub.mkdir(exist_ok=True)
+root, dropped = preflight.pick_download_root(str(sub), mounts)
+check("真实存在的子目录保持原值", root == str(sub) and dropped is None, (root, dropped))
+root, dropped = preflight.pick_download_root("/mnt/auth9/gone", mounts)
+check("失效路径回退到 /downloads", root == "/downloads" and dropped == "/mnt/auth9/gone", (root, dropped))
+ro_mounts = [{"path": "/mnt/auth0", "writable": False, "kind": "authorized"},
+             {"path": "/data", "writable": True, "kind": "custom"}]
+root, dropped = preflight.pick_download_root("/mnt/auth0", ro_mounts)
+check("只读挂载不当作有效值", root == "/data" and dropped == "/mnt/auth0", (root, dropped))
 
 if saved is None:
     os.environ.pop("TRIM_DATA_ACCESSIBLE_PATHS", None)
