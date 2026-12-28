@@ -166,8 +166,7 @@ docker compose up -d --build
 打包后可在应用中心手动安装，桌面入口、`downloads` 数据共享、启停状态检查都已声明：
 
 ```bash
-cd fnos/yun139-downloader
-fnpack build --nosign        # 本地测试包，不能提交上架
+./fnos/build.sh --nosign     # 先同步图标再调 fnpack；本地测试包，不能提交上架
 ```
 
 镜像发布、正式签名、上架流程和安装后验证清单见 [`docs/FNOS-PACKAGE.md`](docs/FNOS-PACKAGE.md)。

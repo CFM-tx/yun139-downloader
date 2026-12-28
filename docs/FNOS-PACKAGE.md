@@ -13,7 +13,9 @@
 | `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket |
 | `app/ui/config` | 桌面 iframe 入口，端口 8500 |
 | `cmd/main` | 启动/停止由应用中心处理，`status` 检查容器 |
-| `ICON.PNG` / `ICON_256.PNG` | 64 / 256 应用图标 |
+| `ICON.PNG` / `ICON_256.PNG` | 64 / 256 应用图标，由 `fnos/sync-assets.py` 从 `app/static` 生成，不入库 |
+| `fnos/sync-assets.py` | 把 `app/static/icon-64.png`、`icon-256.png` 复制成包内四份图标（字节级复制，不重采样） |
+| `fnos/build.sh` | 打包入口：先同步图标，再按 `fnpack` 参数打包 |
 
 ## 数据落点
 
@@ -43,9 +45,12 @@
 curl -fsSL -o fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
 chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 
-cd fnos/yun139-downloader
-fnpack build --nosign
+./fnos/build.sh --nosign
 ```
+
+`build.sh` 会先用 `sync-assets.py` 从 `app/static` 生成包内图标再调用 `fnpack`，
+所以图标只需要在 `app/static/icon-256.png`、`app/static/icon-64.png` 维护一份；
+直接用 `fnpack build` 也可以，但目录里必须先有这些生成文件。
 
 产物：`yun139-downloader.fpk`。`--nosign` 只能本地手动安装，不能提交上架。
 

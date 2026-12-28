@@ -14,3 +14,15 @@ downloads/
 developer.key
 developer.csr
 developer.crt
+
+# 构建产物与生成物
+*.zip
+*.fpk
+dist/
+# 飞牛应用包图标由 fnos/sync-assets.py 从 app/static 生成，不入库
+fnos/yun139-downloader/ICON.PNG
+fnos/yun139-downloader/ICON_256.PNG
+fnos/yun139-downloader/app/ui/images/icon_*.png
+# 工具缓存
+.ruff_cache/
+.DS_Store
