@@ -489,8 +489,12 @@
         <div id="syncPlanAt" hidden>
           <div class="plan-row">
             <div class="field">
-              <label for="syncAtTime">执行时间</label>
-              <input type="time" id="syncAtTime" value="21:00">
+              <label>执行时间</label>
+              <div class="time-sel">
+                <select id="syncAtHour" aria-label="小时"></select>
+                <i>:</i>
+                <select id="syncAtMin" aria-label="分钟"></select>
+              </div>
             </div>
             <div class="field" id="syncWeekdayField" hidden>
               <label for="syncWeekday">周几</label>

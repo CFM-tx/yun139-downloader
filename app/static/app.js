@@ -961,6 +961,27 @@ function renderSyncSteps() {
 
 const WEEK_CN = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
+function fillAtSelects(at) {
+  const [hh, mm] = (at || '21:00').split(':');
+  const hourSel = $('syncAtHour');
+  const minSel = $('syncAtMin');
+  if (!hourSel || !minSel) return;
+  if (!hourSel.options.length) {
+    hourSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${pad2(i)}">${pad2(i)}</option>`).join('');
+  }
+  if (!minSel.options.length) {
+    const mins = [];
+    for (let i = 0; i < 60; i += 5) mins.push(`<option value="${pad2(i)}">${pad2(i)}</option>`);
+    minSel.innerHTML = mins.join('');
+  }
+  hourSel.value = pad2(Number(hh) || 0);
+  const m = pad2(Number(mm) || 0);
+  if (![...minSel.options].some(o => o.value === m)) {
+    minSel.insertAdjacentHTML('beforeend', `<option value="${m}">${m}</option>`);
+  }
+  minSel.value = m;
+}
+
 function syncTzLabel() {
   const tz = (S.cfg && S.cfg.timezone) || '';
   const off = (S.cfg && S.cfg.timezone_offset) || '';
@@ -1029,8 +1050,7 @@ function renderPlanUI() {
 function syncPlanFromForm() {
   const plan = S.syncPlan;
   plan.interval = Number($('syncInterval').value || 60);
-  const at = $('syncAtTime').value || '21:00';
-  plan.at = at.length === 5 ? at : '21:00';
+  plan.at = `${$('syncAtHour').value || '21'}:${$('syncAtMin').value || '00'}`;
   plan.weekday = Number($('syncWeekday').value || 0);
   plan.catchUp = $('syncCatchUp').checked;
   const first = document.querySelector('input[name="syncFirst"]:checked');
@@ -1169,7 +1189,7 @@ async function openSyncModal(row) {
     runNow: true,
   };
   $('syncInterval').value = S.syncPlan.interval;
-  $('syncAtTime').value = S.syncPlan.at;
+  fillAtSelects(S.syncPlan.at);
   $('syncWeekday').value = String(S.syncPlan.weekday);
   $('syncCatchUp').checked = S.syncPlan.catchUp;
   document.querySelectorAll('input[name="syncFirst"]').forEach(r => { r.checked = r.value === 'now'; });
@@ -1489,7 +1509,7 @@ if ($('cfgDownloadSel')) {
   });
 }
 if ($('cfgDownload')) $('cfgDownload').addEventListener('input', renderDownloadHint);
-['syncInterval', 'syncAtTime', 'syncWeekday', 'syncCatchUp'].forEach(id => {
+['syncInterval', 'syncAtHour', 'syncAtMin', 'syncWeekday', 'syncCatchUp'].forEach(id => {
   const el = $(id);
   if (!el) return;
   const onChange = () => { syncPlanFromForm(); renderPlanUI(); };
