@@ -55,7 +55,7 @@ fnpack build --nosign
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:2.3.4
+ghcr.io/cfm-tx/yun139-downloader:2.3.5
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 

@@ -236,6 +236,13 @@ const SUPPORT_IMGS = {
   alipay: {src: '/static/support-alipay.png', file: '支付宝赞赏码.png'},
 };
 
+// 带版本参数，换图后不用教用户清缓存
+function supportSrc(kind) {
+  const conf = SUPPORT_IMGS[kind] || SUPPORT_IMGS.wechat;
+  const ver = (S.version && S.version.version) ? S.version.version : '';
+  return conf.src + (ver ? '?v=' + ver : '');
+}
+
 const INFO = {
   support: {
     title: '支持作者',
@@ -247,13 +254,13 @@ const INFO = {
           <button class="support-tab" type="button" data-support-tab="alipay">支付宝</button>
         </div>
         <div class="support-stage">
-          <img id="supportImg" alt="赞赏码" src="${SUPPORT_IMGS.wechat.src}">
+          <img id="supportImg" alt="赞赏码" src="${supportSrc('wechat')}">
           <div class="support-missing" id="supportMissing" hidden>
             赞赏码还没配置：把收款码图片放到 <code>app/static/support-wechat.png</code> 与
             <code>app/static/support-alipay.png</code> 后重启容器。
           </div>
         </div>
-        <a class="support-save" id="supportSave" href="${SUPPORT_IMGS.wechat.src}"
+        <a class="support-save" id="supportSave" href="${supportSrc('wechat')}"
            download="${SUPPORT_IMGS.wechat.file}">保存收款码</a>
         <p class="support-tip">打赏完全自愿，不打赏不影响任何功能；打赏与本项目、飞牛官方、中国移动均无关联。</p>
       </div>
@@ -291,12 +298,13 @@ function switchSupport(kind) {
     b.classList.toggle('active', b.dataset.supportTab === kind));
   const img = $('supportImg');
   const save = $('supportSave');
+  const url = supportSrc(kind);
   if (img) {
     img.hidden = false;
-    img.src = conf.src;
+    img.src = url;
   }
   if (save) {
-    save.href = conf.src;
+    save.href = url;
     save.download = conf.file;
     save.hidden = false;
   }
@@ -308,7 +316,7 @@ function openInfo(kind) {
   if (!item) return;
   $('infoTitle').textContent = item.title;
   $('infoBody').innerHTML = item.body;
-  if (kind === 'support') initSupport();
+  if (kind === 'support') switchSupport('wechat');
   $('infoModal').classList.add('show');
 }
 

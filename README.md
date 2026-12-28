@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.4` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v2.3.5` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -127,11 +127,12 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 
 识别不到时如实显示「通用 Linux」，不猜。识别结果也写进启动日志与诊断包 `runtime.json`；`/api/version` 返回 `nas.id/name/version/label/container`。
 
-## 支持作者与赞赏码（v2.3.4）
+## 支持作者与赞赏码（v2.3.5）
 
 设置 → 关于项目 → 支持作者，是「微信 / 支付宝」双标签的赞赏码弹窗，微信或支付宝收款码由部署方自己提供：
 
-- 把微信收款码存为 `app/static/support-wechat.png`，支付宝收款码存为 `app/static/support-alipay.png`；
+- 支付宝收款码已内置（`app/static/support-alipay.png`，二维码中心的头像换成了应用图标，改完仍可扫描）；
+- 微信收款码待放 `app/static/support-wechat.png`，缺失时该标签显示配置提示；
 - 用 Docker 部署时，可以挂载覆盖而不重建镜像：`- ./support-wechat.png:/app/app/static/support-wechat.png:ro`；
 - 图片缺失时弹窗会显示配置提示，不会出现破图；换图后刷新页面即可（静态资源带版本参数，必要时强制刷新）。
 
