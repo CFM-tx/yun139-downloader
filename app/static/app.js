@@ -231,24 +231,84 @@ async function saveSyncDefaults() {
   } catch (e) { toast(e.message, true); }
 }
 
+const SUPPORT_IMGS = {
+  wechat: {src: '/static/support-wechat.png', file: '微信赞赏码.png'},
+  alipay: {src: '/static/support-alipay.png', file: '支付宝赞赏码.png'},
+};
+
 const INFO = {
   support: {
     title: '支持作者',
-    body: `<p>这个项目没有订阅、付费版本或推广返利，维护成本主要是时间和测试设备。</p>
+    body: `<p>如果它让你的下载省心了一点，欢迎请我喝杯咖啡。</p>
+      <p class="muted">你的支持，是继续维护和改进的动力。</p>
+      <div class="support-box">
+        <div class="support-tabs">
+          <button class="support-tab active" type="button" data-support-tab="wechat">微信</button>
+          <button class="support-tab" type="button" data-support-tab="alipay">支付宝</button>
+        </div>
+        <div class="support-stage">
+          <img id="supportImg" alt="赞赏码" src="${SUPPORT_IMGS.wechat.src}">
+          <div class="support-missing" id="supportMissing" hidden>
+            赞赏码还没配置：把收款码图片放到 <code>app/static/support-wechat.png</code> 与
+            <code>app/static/support-alipay.png</code> 后重启容器。
+          </div>
+        </div>
+        <a class="support-save" id="supportSave" href="${SUPPORT_IMGS.wechat.src}"
+           download="${SUPPORT_IMGS.wechat.file}">保存收款码</a>
+        <p class="support-tip">打赏完全自愿，不打赏不影响任何功能；打赏与本项目、飞牛官方、中国移动均无关联。</p>
+      </div>
       <ul class="info-list">
         <li>给 <a href="https://github.com/CFM-tx/yun139-downloader" target="_blank" rel="noopener">项目主页</a> 点一个 Star。</li>
         <li>遇到问题时提交 Issue，附上诊断包，比一句“不能用”更容易定位。</li>
-        <li>把它转给需要把 139 文件落到 NAS 的人。</li>
-      </ul>
-      <p class="muted">不提需求也可以，先用着；能复现的 Bug 优先修。</p>`,
+      </ul>`,
   },
 };
+
+// 赞赏码切换：图片缺失时给出配置提示，而不是显示破图
+function initSupport() {
+  const img = $('supportImg');
+  if (!img) return;
+  img.onerror = () => {
+    img.hidden = true;
+    const miss = $('supportMissing');
+    const save = $('supportSave');
+    if (miss) miss.hidden = false;
+    if (save) save.hidden = true;
+  };
+  img.onload = () => {
+    img.hidden = false;
+    const miss = $('supportMissing');
+    const save = $('supportSave');
+    if (miss) miss.hidden = true;
+    if (save) save.hidden = false;
+  };
+  if (img.complete && img.naturalWidth === 0) img.onerror();
+}
+
+function switchSupport(kind) {
+  const conf = SUPPORT_IMGS[kind] || SUPPORT_IMGS.wechat;
+  document.querySelectorAll('.support-tab').forEach(b =>
+    b.classList.toggle('active', b.dataset.supportTab === kind));
+  const img = $('supportImg');
+  const save = $('supportSave');
+  if (img) {
+    img.hidden = false;
+    img.src = conf.src;
+  }
+  if (save) {
+    save.href = conf.src;
+    save.download = conf.file;
+    save.hidden = false;
+  }
+  initSupport();
+}
 
 function openInfo(kind) {
   const item = INFO[kind];
   if (!item) return;
   $('infoTitle').textContent = item.title;
   $('infoBody').innerHTML = item.body;
+  if (kind === 'support') initSupport();
   $('infoModal').classList.add('show');
 }
 
@@ -1060,6 +1120,7 @@ document.addEventListener('click', e => {
   if (t.dataset.syncToggle) { syncOp(t.dataset.syncToggle, 'toggle'); return; }
   if (t.dataset.syncDrop) { syncOp(t.dataset.syncDrop, 'drop'); return; }
   if (t.id === 'openShareBtn') { addShare(); return; }
+  if (t.dataset.supportTab) { switchSupport(t.dataset.supportTab); return; }
   if (t.dataset.moreFiles) { browseMore(); return; }
   if (t.dataset.enter != null) { enterDir(t.dataset.enter); return; }
   if (t.dataset.dl != null) { downloadFile(t.dataset.dl); return; }

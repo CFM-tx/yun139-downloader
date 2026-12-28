@@ -499,3 +499,76 @@ html[data-theme="dark"] .howto .steps{background:#141f32;border-color:var(--line
 html[data-theme="dark"] .howto .steps code{background:#1a2740;border-color:var(--line);color:#c7d3e6}
 html[data-theme="dark"] .brand .sub,
 html[data-theme="dark"] footer{color:var(--muted-2)}
+
+/* ---------- v2.3.4 支持作者：赞赏码 ---------- */
+.support-box {
+  margin: 12px 0 4px;
+  padding: 14px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  text-align: center;
+}
+.support-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin: 0 auto 12px;
+  max-width: 260px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.support-tab {
+  padding: 7px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.support-tab.active {
+  background: var(--blue);
+  color: #fff;
+  font-weight: 600;
+}
+.support-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+.support-stage img {
+  width: min(280px, 78vw);
+  height: auto;
+  border-radius: 10px;
+  background: #fff;
+}
+.support-missing {
+  padding: 18px 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  word-break: break-all;
+}
+.support-save {
+  display: inline-block;
+  margin-top: 10px;
+  color: var(--blue);
+  font-size: 13px;
+  text-decoration: none;
+}
+.support-tip {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+html[data-theme="dark"] .support-stage { background: rgba(255, 255, 255, .06); }
+html[data-theme="dark"] .support-box { background: rgba(255, 255, 255, .03); }
+html[data-theme="dark"] .support-tabs { background: rgba(255, 255, 255, .05); }
