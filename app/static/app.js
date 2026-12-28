@@ -209,11 +209,8 @@ async function loadMounts() {
       o.disabled = true;
     } else {
       const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
-      // 授权目录标明「这块盘在宿主上是什么」，用户才敢选
-      const host = m.kind === 'authorized' && m.source ? `${m.source}，` : '';
-      o.textContent = m.kind === 'authorized' && m.source
-        ? `${m.path}（${host}${m.writable ? '可写' : '只读'}${size}）`
-        : `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
+      // 选项只放容器路径（手机上够短），宿主路径放到下面的说明里
+      o.textContent = `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
       if (!m.writable) o.disabled = true;
     }
     sel.appendChild(o);
@@ -264,7 +261,11 @@ function renderDownloadHint() {
     hint.classList.add('warn-text');
     return;
   }
-  hint.textContent = '想加目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
+  const picked = usable.find(m => m.path === value)
+    || usable.find(m => m.kind === 'authorized' && value.startsWith(m.path.replace(/\/$/, '') + '/'));
+  const where = picked && picked.kind === 'authorized' && picked.source && picked.source !== picked.path
+    ? `当前目录在宿主上是 ${picked.source}。` : '';
+  hint.textContent = where + '想加目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
 }
 
 async function loadVersion() {
