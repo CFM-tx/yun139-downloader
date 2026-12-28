@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.2` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v2.3.3` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -112,6 +112,20 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 - **目录分页**：`/api/browse` 支持 `offset/limit`（默认 500、上限 2000），返回 `total/has_more`；
   面板超出一页时出现「加载更多（已显示 X / 共 Y 项）」。
 - **同步扫描上限**：单轮最多遍历 500 个目录、列出 20000 条，超限即截断并在日志提示，剩余部分下一轮继续。
+
+## 系统识别（v2.3.3）
+
+「日志与诊断」的运行环境一栏会显示识别到的 NAS 系统，如 `飞牛 fnOS 1.2 · linux/x86_64 · uid=1000 gid=1001`。
+
+判定顺序与可靠性：
+
+1. **环境变量**：飞牛应用包会带 `FNOS_APP_NAME` / `TRIM_*`，应用包 compose 里也显式写了 `NAS_TYPE=fnos`；
+2. **显式覆盖**：`NAS_TYPE=fnos|synology|qnap|truenas|unraid|omv|zspace|ugos`，其他名称按自定义展示；
+3. **根目录标记**：`/usr/trim`、`/etc/synoinfo.conf`、`/etc/config/uLinux.conf`、`/etc/unraid-version` 等（裸机部署可见，容器内一般看不到宿主文件）；
+4. **内核/主机名**：飞牛内核带 `-trim` 后缀（如 `6.18.18.c1191-trim`），容器内也能读到宿主内核；
+5. **DMI 厂商**：群晖、威联通、绿联、极空间等整机。
+
+识别不到时如实显示「通用 Linux」，不猜。识别结果也写进启动日志与诊断包 `runtime.json`；`/api/version` 返回 `nas.id/name/version/label/container`。
 
 ## 飞牛 fnOS 部署
 

@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, fnos, logs, preflight, sync_tasks
+from . import __version__, auth, fnos, logs, preflight, sync_tasks, sysinfo
 from . import config as cfgmod
 from .downloader import Downloader
 from .yun139 import Yun139Client, Yun139Error
@@ -72,6 +72,7 @@ async def lifespan(app: FastAPI):
     logs.add("success", "服务启动完成",
              f"v{__version__}，下载目录 {cfg['download_root']}，"
              f"并发 {cfg['max_tasks']}，线程 {cfg['threads']}，进程 {report['uid']}")
+    logs.add("info", "系统环境识别", sysinfo.describe())
     state["cfg"] = cfg
     state["client"] = _make_client(cfg)
     state["dl"] = Downloader(cfg, resolver=state["client"].resolve_link)
@@ -186,9 +187,12 @@ async def healthz():
 
 @app.get("/api/version")
 async def version():
+    nas = sysinfo.summary()
     return {"version": __version__, "python": platform.python_version(),
             "platform": platform.system().lower() + "/" + platform.machine(),
             "uid": PREFLIGHT.get("uid", ""),
+            "nas": {"id": nas["id"], "name": nas["name"], "version": nas["version"],
+                    "label": nas["label"], "container": nas["container"]},
             "preflight_ok": bool(PREFLIGHT.get("ok"))}
 
 
@@ -222,6 +226,7 @@ async def download_diagnostics():
         "access_token_source": auth.source(),
         "preflight_ok": bool(PREFLIGHT.get("ok")),
         "fnos": fnos.platform_config() if fnos.available() else {},
+        "nas": sysinfo.summary(),
         "sync_tasks": len(syncer().list_views()),
     }
     buf = io.BytesIO()

@@ -890,7 +890,9 @@ function closeLogs() {
 
 async function refreshDiag() {
   const v = S.version || {};
-  $('diagEnv').textContent = (v.platform || 'linux') + (v.uid ? ' · ' + v.uid : '');
+  // 系统识别：飞牛 / 群晖 / 威联通等能认出来就显示名字，认不出就只说 Linux
+  const nas = (v.nas && v.nas.label) ? v.nas.label : '';
+  $('diagEnv').textContent = [nas, v.platform || 'linux', v.uid].filter(Boolean).join(' · ');
   $('diagVer').textContent = 'v' + (v.version || '—') + (v.python ? ' · Python ' + v.python : '');
   try {
     const st = await api('/status');

@@ -1,5 +1,14 @@
 # 变更记录
 
+## v2.3.3 — 2026-12-28
+
+### 新增
+
+- **系统识别**：判断运行环境是飞牛 fnOS、群晖 DSM、威联通 QTS、TrueNAS、Unraid、OpenMediaVault、极空间、绿联，还是普通 Linux；
+  「日志与诊断」运行环境一栏显示识别结果，启动日志与诊断包 `runtime.json` 同步记录，`/api/version` 增加 `nas` 字段。
+- 判定依据依次为 `FNOS_APP_NAME`/`TRIM_*` 等飞牛环境变量、`NAS_TYPE` 显式覆盖、宿主标记文件、内核 `-trim` 后缀与主机名、DMI 厂商；识别不到时显示「通用 Linux」，不做猜测。
+- 飞牛应用包 compose 显式注入 `NAS_TYPE=fnos`。
+
 ## v2.3.2 — 2026-12-28
 
 ### 新增
