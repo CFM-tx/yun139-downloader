@@ -182,7 +182,7 @@ async function loadConfig() {
 // 下载目录被自动回退时（多半是授权被撤销）在页面上说一声，别让人以为文件下到了别处
 async function checkDownloadFallback() {
   try {
-    const st = await api('/status');
+    const st = await api('/status?fallback=1');
     const fb = st && st.download_root_fallback;
     if (!fb || !fb.from) return;
     const el = $('cfgDownload');
@@ -203,7 +203,11 @@ async function loadMounts() {
   S.mounts.forEach(m => {
     const o = document.createElement('option');
     o.value = m.path;
-    if (m.state === 'missing') {
+    if (m.kind === 'appdata') {
+      // 应用数据卷（系统卷）能写，但存大文件会把系统盘写满，只读展示不给选
+      o.textContent = `${m.path}（应用数据卷，不建议当下载目录）`;
+      o.disabled = m.path !== current;   // 已经选着它了，至少能显示出来再改
+    } else if (m.state === 'missing') {
       // 授权了但这台机器没把它挂进容器：列出来解释原因，但不让选
       o.textContent = `${m.path}（已授权，未挂载进容器）`;
       o.disabled = true;

@@ -83,6 +83,14 @@ else:
     auth = by_path.get("/home/user", {})
     check("映射表里的容器路径被识别", auth.get("kind") == "authorized", auth)
     check("source 回填宿主路径", auth.get("source") == "/vol3/1000/Downloads/yun139", auth)
+    # 宿主路径在容器里本来就不存在；已挂载时不能再列成「已授权，未挂载进容器」
+    os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = "/vol3/1000/Downloads/yun139"
+    items = preflight.list_mounts()
+    check("已挂载的宿主路径不再重复列出",
+          "/vol3/1000/Downloads/yun139" not in paths(items), paths(items))
+    check("已挂载的宿主路径不产生 missing 项",
+          not [i for i in items if i.get("state") == "missing" and i["path"] == "/vol3/1000/Downloads/yun139"])
+    os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = ""
 
 # 5) 下载目录回退：当前值不在挂载里就回退
 mounts = [{"path": "/downloads", "writable": True, "kind": "default"},

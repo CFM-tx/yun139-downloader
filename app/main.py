@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import ipaddress
 import os
 import platform
 import re
@@ -119,9 +120,35 @@ FRAME_ANCESTORS = os.environ.get("PANEL_FRAME_ANCESTORS", "").strip()
 PUBLIC_API = {"/api/version"}
 
 
+def _client_ip(request: Request) -> str:
+    """反代（frp/nginx）后面要认 X-Forwarded-For 的第一跳，否则永远只看到 127.0.0.1。"""
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else ""
+
+
+def _is_lan(ip: str) -> bool:
+    """判断是否内网来源。解析不出来的（例如测试客户端的 "testclient"）按内网处理，
+    宁可放过也不要把面板锁死在自己机器外面。"""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
+    if path.startswith("/api") and path not in PUBLIC_API and not auth.enabled() and not _is_lan(_client_ip(request)):
+        # 公网来源 + 没启用令牌 = 任何人可读写配置、下发任务（实测 /api/config 返回手机号明文）。
+        # 内网照旧免令牌，公网必须先在内网把「设置 → 访问令牌」打开。
+        ip = _client_ip(request)
+        logs.add("warn", "公网访问被拒绝", f"来源 {ip} 未启用访问令牌，请在 NAS 内网打开面板启用。")
+        return JSONResponse(
+            {"detail": "公网访问需要先在 NAS 内网的「设置 → 访问令牌」启用令牌", "code": "token_required"},
+            status_code=401)
     if path.startswith("/api") and path not in PUBLIC_API and auth.enabled():
         ip = request.client.host if request.client else ""
         wait = auth.client_cooldown(ip)
@@ -180,6 +207,12 @@ def syncer() -> sync_tasks.SyncManager:
 
 def cfg() -> dict:
     return state["cfg"]
+
+
+def _mask_user(value: str) -> str:
+    """手机号/账号出口一律脱敏：前 3 位 + **** + 后 4 位。"""
+    v = (value or "").strip()
+    return v[:3] + "****" + v[-4:] if len(v) >= 8 else v
 
 
 def enc_share(link: str, password: str, node: str) -> str:
@@ -503,11 +536,18 @@ async def setup(payload: dict = Body(...)):  # noqa: B008
 
 
 @app.get("/api/status")
-async def status():
+async def status(fallback: int = 0):
     c = cfg()
+    # 回退提示只在面板主动问（?fallback=1）时给一次，之后清空：
+    # 否则页面轮询/重开设置都会重复弹「原下载目录不可用」。
+    fb = None
+    if fallback:
+        fb = state.get("download_root_fallback")
+        state["download_root_fallback"] = None
     info = {"download_root": c["download_root"], "max_tasks": c["max_tasks"],
             "threads": c["threads"], "ready": False, "account": "",
-            "download_root_fallback": state.get("download_root_fallback")}
+            "username": _mask_user(c.get("username") or ""),
+            "download_root_fallback": fb}
     client = state["client"]
     try:
         await client.ensure_ready()

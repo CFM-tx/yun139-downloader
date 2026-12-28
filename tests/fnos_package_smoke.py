@@ -25,7 +25,15 @@ assert privilege["defaults"]["run-as"] == "root"
 assert privilege["username"] == "docker-yun139-downloader"
 for cb in ("install_callback", "upgrade_callback", "config_callback"):
     assert (PKG / "cmd" / cb).exists(), cb
-print("[OK] privilege：root 生命周期脚本（install/upgrade/config 回调齐全）")
+assert (PKG / "cmd" / "grant_acl.sh").exists(), "目录授权要复用 grant_acl.sh"
+for cb in ("install_callback", "upgrade_callback", "config_callback"):
+    body = (PKG / "cmd" / cb).read_text()
+    assert "grant_acl.sh" in body, f"{cb} 要走 grant_acl.sh"
+    # 递归 chown 会把用户自己目录里的文件全改成包用户（实测 775 → 705），只允许对 /data 递归
+    for line in body.splitlines():
+        if "chown -R" in line:
+            assert "TRIM_PKGVAR" in line or "data" in line, f"{cb} 不许递归 chown 用户目录: {line.strip()}"
+print("[OK] privilege：root 生命周期脚本 + 授权走 grant_acl.sh，不递归 chown")
 
 resource = json.loads((PKG / "config" / "resource").read_text())
 # 容器改由 cmd/main 自己管（要用授权目录生成 override），不能再声明 docker-project，

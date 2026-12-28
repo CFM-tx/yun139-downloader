@@ -48,7 +48,7 @@ acl_log = base / "acl.log"
 (bin_dir / "setfacl").chmod(0o755)
 
 
-def run(paths_raw: str, uid: str = "960", gid: str = "955") -> subprocess.CompletedProcess:
+def run(paths_raw: str, uid: str = "960", gid: str = "955", extra_env: dict | None = None) -> subprocess.CompletedProcess:
     env = {
         "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
         "TRIM_PKGVAR": str(pkgvar),
@@ -59,6 +59,7 @@ def run(paths_raw: str, uid: str = "960", gid: str = "955") -> subprocess.Comple
         "YUN139_VOL_GLOB": str(vol.parent / "vol[0-9]*"),
         "TRIM_DATA_ACCESSIBLE_PATHS": paths_raw,
     }
+    env.update(extra_env or {})
     return subprocess.run(["bash", str(STORAGE)], env=env, capture_output=True, text=True)
 
 
@@ -113,6 +114,25 @@ check("重复路径去重", read_override().count("/mnt/auth") == 1, read_overri
 env = {"PATH": "/usr/bin:/bin", "TRIM_PKGVAR": str(pkgvar), "TRIM_TEMP_LOGFILE": str(base / "tmplog")}
 r = subprocess.run(["bash", str(STORAGE)], env=env, capture_output=True, text=True)
 check("缺 PKGETC 时仍 exit 0", r.returncode == 0, r.stderr)
+
+# fnOS 的存储卷挂 trimacl：setfacl 写的 posix ACL 不生效，必须优先用 /usr/trim/bin/trimacl
+trimlog = base / "trim.log"
+trimbin = base / "trimbin"
+trimbin.mkdir()
+(trimbin / "trimacl").write_text(f'#!/bin/bash\necho "$@" >> "{trimlog}"\nexit 0\n')
+(trimbin / "trimacl").chmod(0o755)
+if trimlog.exists():
+    trimlog.unlink()
+if acl_log.exists():
+    acl_log.unlink()
+run(f"{vol}/1000/Downloads/two", extra_env={"YUN139_TRIMACL": str(trimbin / "trimacl")})
+trim_calls = trimlog.read_text() if trimlog.exists() else ""
+check("优先调用 trimacl", trim_calls.strip() != "", trim_calls)
+check("trimacl 参数符合 fnOS 规范",
+      "a:u:960:rwx:sfd" in trim_calls, trim_calls)
+check("trimacl 可用时不再退回 setfacl",
+      not acl_log.exists() or acl_log.read_text().strip() == "",
+      acl_log.read_text() if acl_log.exists() else "")
 
 print()
 if FAILED:

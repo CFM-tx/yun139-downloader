@@ -16,56 +16,42 @@ say() {
     echo "[yun139] $*"
 }
 
-fix_owner() {
-    p="$1"
-    label="$2"
-    [ -n "$p" ] || return 0
-    if [ ! -e "$p" ]; then
-        case "$p" in
-            /vol*)
-                mkdir -p "$p" 2>/dev/null
-                ;;
-            *)
-                say "$label 不存在，跳过：$p（该目录应由平台按 data-share 创建）"
-                return 0
-                ;;
-        esac
-    fi
-    if [ ! -e "$p" ]; then
-        say "$label 创建失败，请先在文件管理里建好目录并确认父目录可写：$p"
-        return 0
-    fi
-    if [ -z "$APP_UID" ] || [ -z "$APP_GID" ]; then
-        say "缺少 TRIM_UID/TRIM_GID，跳过 $label 属主修正：$p"
-        return 0
-    fi
-    if chown -R "$APP_UID:$APP_GID" "$p" 2>/dev/null; then
-        say "$label 属主已设为 $APP_UID:$APP_GID：$p"
-    else
-        say "$label 属主修正失败（不影响启动，容器会按 /data 属主自动降权）：$p"
-    fi
-}
 
-# 运行时数据目录（配置、密钥、日志都在里面，保持平台给的 700 即可）
-fix_owner "${TRIM_PKGVAR:-}/data" "数据目录"
+# 运行时数据目录（配置、密钥、日志都在里面）是应用私有的，递归改属主没有副作用
+if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "$TRIM_PKGVAR/data" ] && [ -n "$APP_UID" ] && [ -n "$APP_GID" ]; then
+    if chown -R "$APP_UID:$APP_GID" "$TRIM_PKGVAR/data" 2>/dev/null; then
+        say "数据目录属主已设为 $APP_UID:$APP_GID：$TRIM_PKGVAR/data"
+    else
+        say "数据目录属主修正失败（不影响启动，容器会按 /data 属主自动降权）"
+    fi
+fi
+
+# 目录授权：不递归、不改原属主，优先 fnOS 的 trimacl（见 grant_acl.sh 里的说明）
+CMD_DIR="${0%/*}"
+[ "$CMD_DIR" = "$0" ] && CMD_DIR="."   # 只给文件名时按当前目录算，不依赖 dirname
+if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/grant_acl.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$CMD_DIR/grant_acl.sh"
+else
+    say "缺少 grant_acl.sh，跳过目录授权"
+fi
 
 # data-share 声明的共享目录：downloads、downloads2
 if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
     old_ifs="$IFS"
     IFS=':'
     for share in $TRIM_DATA_SHARE_PATHS; do
-        fix_owner "$share" "共享目录"
+        grant_dir "$share" "共享目录" "$APP_UID" "$APP_GID"
     done
     IFS="$old_ifs"
 fi
 
 # 向导里指定的下载目录（可能指向数据卷）
-fix_owner "${wizard_download_dir:-}" "主下载目录"
-fix_owner "${wizard_download_dir2:-}" "第二下载目录"
+grant_dir "${wizard_download_dir:-}" "主下载目录" "$APP_UID" "$APP_GID"
+grant_dir "${wizard_download_dir2:-}" "第二下载目录" "$APP_UID" "$APP_GID"
 
 # 授权目录 → compose override，然后拉起容器
 # 本包自己管容器（config/resource 已不再声明 docker-project），平台不会替我们 up
-CMD_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/storage.sh" ]; then
     bash "$CMD_DIR/storage.sh" || say "授权目录处理异常，继续用现有挂载启动。"
 fi

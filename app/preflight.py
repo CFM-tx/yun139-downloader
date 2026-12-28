@@ -126,9 +126,11 @@ def list_mounts() -> list[dict]:
         if not stat.S_ISDIR(st.st_mode):
             continue
         seen.add(path)
+        # /data 是应用自己的数据卷（系统卷），能写但绝不该拿来存下载——单独标出来让面板置灰
         item = {"path": path, "writable": False, "free_gb": None,
                 "source": auth_map.get(path, ""),
                 "kind": ("authorized" if path in auth_map
+                         else "appdata" if path == "/data"
                          else "default" if path in ("/downloads", "/downloads2")
                          else "custom")}
         try:
@@ -144,8 +146,12 @@ def list_mounts() -> list[dict]:
             item["writable"] = False
         items.append(item)
 
+    # 已经挂进容器的授权目录，它的宿主路径在容器里本来就不可见；再照原样列一遍
+    # 会变成「已授权，未挂载进容器」的假红字（其实它就在 /mnt/authN 上）。
+    mounted_hosts = {h for h in auth_map.values() if h}
+
     for p in _authorized_paths():
-        if p in seen:
+        if p in seen or p in mounted_hosts:
             continue
         seen.add(p)
         if not os.path.isdir(p):

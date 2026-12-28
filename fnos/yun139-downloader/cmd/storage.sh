@@ -24,6 +24,15 @@ if [ -z "$PKGETC" ]; then
     exit 0
 fi
 
+SCRIPT_DIR="${0%/*}"
+[ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR="."
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/grant_acl.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$SCRIPT_DIR/grant_acl.sh"
+else
+    say "缺少 grant_acl.sh，授权目录只会挂载、不保证可写。"
+fi
+
 OVERRIDE="$PKGETC/compose.override.yaml"
 MAP_DIR="$PKGVAR/data"
 MAP_JSON="$MAP_DIR/authorized_mounts.json"
@@ -105,14 +114,11 @@ while IFS= read -r p; do
         continue
     fi
 
-    # 容器里的进程要能写：给应用用户 ACL（含默认 ACL，新文件同样可写）
+    # 容器里的进程要能写：fnOS 的 trimacl 卷上 setfacl 无效，交给 grant_dir 选工具
     if [ -n "$APP_UID" ]; then
-        if command -v setfacl >/dev/null 2>&1; then
-            setfacl -m "u:${APP_UID}:rwx" "$p" 2>/dev/null || say "警告：ACL 设置失败 $p"
-            setfacl -d -m "u:${APP_UID}:rwx" "$p" 2>/dev/null || true
-        else
-            say "警告：系统没有 setfacl，跳过 ACL $p"
-        fi
+        grant_dir "$p" "授权目录" "$APP_UID" "${APP_GID:-}"
+    else
+        say "缺少 TRIM_UID，跳过 ACL $p"
     fi
 
     ctr="/mnt/auth${count}"
