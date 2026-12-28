@@ -718,3 +718,28 @@ html[data-theme="dark"] #syncModal .sync-ft{background:#151a22;border-color:#242
 .time-sel select{flex:1;padding:9px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--text)}
 .time-sel i{font-style:normal;color:var(--muted);font-weight:600}
 html[data-theme="dark"] .time-sel select{background:#151a22;border-color:#242b36;color:#e6e8ee}
+
+/* ---- 同步：可读性修正 ---- */
+html[data-theme="dark"] #syncPlanInterval label,
+html[data-theme="dark"] #syncPlanAt label,
+html[data-theme="dark"] .field.compact label{color:#c9d2e0}
+html[data-theme="dark"] .plan-preview b{color:#7ea3ff}
+html[data-theme="dark"] .plan-preview .muted,
+html[data-theme="dark"] .plan-preview ul{color:#93a0b5}
+@media (max-width: 640px) {
+  #syncModal .sync-ft{flex-wrap:wrap;gap:10px}
+  #syncModal .sync-ft .ft-note{flex:1 0 100%;line-height:1.5}
+  #syncModal .sync-ft .ft-actions{width:100%;justify-content:flex-end}
+}
+
+/* ---- 同步：深色 chip 与任务卡间距 ---- */
+html[data-theme="dark"] .chip.queued{background:#1e2530;color:#aab4c4}
+html[data-theme="dark"] .chip.completed{background:#123227;color:#43c99a}
+html[data-theme="dark"] .chip.running,
+html[data-theme="dark"] .chip.pausing{background:#17233c;color:#8fb0ff}
+html[data-theme="dark"] .chip.failed{background:#33191c;color:#ff8d85}
+.sync-task .task-acts{margin-top:2px}
+@media (max-width: 640px) {
+  .sync-task .task-acts{flex-wrap:wrap;gap:6px}
+  .sync-task .task-acts .sm{flex:1 1 45%}
+}

@@ -94,7 +94,9 @@ function fmtEta(s) {
 }
 function fmtTime(t) {
   if (!t) return '—';
-  const d = new Date(t);
+  // 后端统一给秒级时间戳，毫秒值（>1e12）直接透传，避免出现 1970
+  const ms = typeof t === 'number' ? (t < 1e12 ? t * 1000 : t) : t;
+  const d = new Date(ms);
   if (isNaN(d.getTime())) return String(t).slice(0, 16).replace('T', ' ');
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
@@ -880,7 +882,11 @@ function syncChip(row) {
 }
 
 function syncTime(ts) {
-  return ts ? fmtTime(ts) : '—';
+  if (!ts) return '—';
+  const ms = typeof ts === 'number' ? (ts < 1e12 ? ts * 1000 : ts) : ts;
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return '—';
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 function renderSyncs() {
@@ -896,7 +902,10 @@ function renderSyncs() {
     const [label, chip] = syncChip(row);
     const id = esc(row.id);
     const running = row.status === 'syncing';
-    const next = row.enabled ? `下次 ${syncTime(row.next_run)}` : '定时同步已关闭';
+    const due = row.enabled && row.next_run && row.next_run * 1000 <= Date.now();
+    const next = !row.enabled ? '定时同步已关闭'
+      : due ? (row.last_run ? '稍后自动开始' : '等待执行')
+        : `下次 ${syncTime(row.next_run)}`;
     const last = row.last_run
       ? `上次 ${syncTime(row.last_run)} · 新建 ${row.last_new} · 已存在 ${row.last_exists}` +
         (row.last_changed ? ` · 大小不一致 ${row.last_changed}` : '')
@@ -909,7 +918,7 @@ function renderSyncs() {
         <span class="chip ${chip}">${label}</span>
       </div>
       <div class="task-path">${ICON.dl}<span>${esc(row.remote_path)} → 本地 ${esc(row.local_dir)}</span></div>
-      <div class="sync-meta"><span>每 ${row.interval_min} 分钟</span><span class="sp">·</span><span>单次最多 ${row.max_per_run} 个</span><span class="sp">·</span><span>${next}</span></div>
+      <div class="sync-meta"><span>${esc(row.schedule_text || `每 ${row.interval_min} 分钟`)}</span><span class="sp">·</span><span>单次最多 ${row.max_per_run} 个</span><span class="sp">·</span><span>${next}</span></div>
       <div class="sync-meta">${last}${row.fail_streak ? ` · 连续失败 ${row.fail_streak} 次` : ''}</div>
       ${err}
       <div class="task-acts">
@@ -990,6 +999,13 @@ function syncTzLabel() {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
+// 间隔上限 7 天；整天倍数时说「每 3 天」比「每 4320 分钟」好读
+function intervalLabel(raw) {
+  const n = Math.max(5, Math.min(10080, Number(raw) || 60));
+  if (n >= 1440 && n % 1440 === 0) return `每 ${n / 1440} 天`;
+  return `每 ${n} 分钟`;
+}
+
 function fmtPlanTime(d) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
     + `${WEEK_CN[(d.getDay() + 6) % 7]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
@@ -1035,7 +1051,7 @@ function renderPlanUI() {
   $('syncWeekdayField').hidden = plan.mode !== 'weekly';
   $('syncTz').textContent = syncTzLabel();
   const title = plan.mode === 'interval'
-    ? `每 ${Math.max(5, Number(plan.interval || 60))} 分钟检查`
+    ? `${intervalLabel(plan.interval)}检查`
     : plan.mode === 'daily'
       ? `每天 ${plan.at} 检查`
       : `每${WEEK_CN[Number(plan.weekday || 0)]} ${plan.at} 检查`;
@@ -1049,13 +1065,35 @@ function renderPlanUI() {
 
 function syncPlanFromForm() {
   const plan = S.syncPlan;
-  plan.interval = Number($('syncInterval').value || 60);
+  plan.interval = Math.max(5, Math.min(10080, Number($('syncInterval').value || 60)));
   plan.at = `${$('syncAtHour').value || '21'}:${$('syncAtMin').value || '00'}`;
   plan.weekday = Number($('syncWeekday').value || 0);
   plan.catchUp = $('syncCatchUp').checked;
   const first = document.querySelector('input[name="syncFirst"]:checked');
   plan.runNow = !first || first.value === 'now';
   return plan;
+}
+
+function normalizeLocalDir(raw) {
+  const parts = String(raw || '').replace(/\\/g, '/').split('/')
+    .map(x => x.trim()).filter(x => x && x !== '.' && x !== '..')
+    .slice(0, 5)
+    .map(x => x.replace(/[\x00-\x1f:*?"<>|]/g, '_').replace(/^[. ]+|[. ]+$/g, '') || '未命名')
+    .filter(Boolean);
+  return parts.length ? parts.join('/') : '139同步';
+}
+
+function renderLocalHint() {
+  const box = $('syncLocalHint');
+  const input = $('syncLocal');
+  if (!box || !input) return;
+  const raw = input.value;
+  const clean = normalizeLocalDir(raw);
+  const dirty = raw.trim() && raw.trim() !== clean;
+  box.className = 'hint' + (dirty ? ' warn-text' : '');
+  box.textContent = dirty
+    ? `会按「${clean}」保存：相对路径只保留 5 层，绝对路径、.. 与非法字符由后端清理。`
+    : '相对下载根目录，不能填绝对路径；建议单独建目录，避免和手动下载混在一起。';
 }
 
 function renderSyncCrumb() {
@@ -1154,6 +1192,11 @@ function syncStepNext() {
   if (S.syncStep === 1) {
     if (!S.syncPick) { toast('先选一个网盘文件夹', true); return; }
     S.syncStep = 2;
+    // 名称留空时先按目录名带一个，比让用户自己想更省事（可随时改）
+    if (!$('syncName').value.trim()) {
+      const tail = String(S.syncPick || '').split('/').filter(Boolean).pop();
+      if (tail) $('syncName').value = tail;
+    }
     renderSyncSteps();
     $('syncLocal').focus();
     return;
@@ -1199,9 +1242,18 @@ async function openSyncModal(row) {
   S.syncPick = row ? (row.remote_path || '/') : '/';
   renderSyncCrumb();
   renderSyncSteps();
+  S.syncDirty = false;
+  renderLocalHint();
   $('syncModal').classList.add('show');
   if (row && row.remote_path && row.remote_path !== '/') await locateSyncPath(row.remote_path);
   else await loadSyncDirs('root');
+}
+
+function closeSyncModal() {
+  if (S.syncDirty && !confirm('这次填写还没保存，确定放弃？')) return;
+  $('syncModal').classList.remove('show');
+  S.editingSync = null;
+  S.syncDirty = false;
 }
 
 async function saveSync() {
@@ -1220,6 +1272,10 @@ async function saveSync() {
     enabled: S.editingSync ? !!S.editingSync.enabled : !!plan.runNow,
     run_now: S.editingSync ? false : !!plan.runNow,
   };
+  const btn = $('syncNext');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '保存中…';
   try {
     if (S.editingSync) {
       await api('/syncs/' + encodeURIComponent(S.editingSync.id), {method: 'PATCH', body: JSON.stringify(payload)});
@@ -1229,8 +1285,10 @@ async function saveSync() {
     $('syncModal').classList.remove('show');
     toast(S.editingSync ? '同步任务已保存' : '同步任务已创建');
     S.editingSync = null;
+    S.syncDirty = false;
     await loadSyncs();
   } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = label; }
 }
 
 async function syncOp(id, action) {
@@ -1521,8 +1579,26 @@ document.querySelectorAll('input[name="syncFirst"]').forEach(r => r.addEventList
   if (S.syncStep === 3) renderSyncSteps();
 }));
 if ($('syncLocal')) $('syncLocal').addEventListener('input', () => {
+  renderLocalHint();
   if (S.syncStep === 2) renderSyncSteps();
 });
+if ($('syncName')) $('syncName').addEventListener('input', () => {
+  if (S.syncStep === 2) renderSyncSteps();
+});
+// 间隔输完（change 而非 input）再回写钳制后的值，避免打字时数字被改
+if ($('syncInterval')) $('syncInterval').addEventListener('change', () => {
+  syncPlanFromForm();
+  $('syncInterval').value = S.syncPlan.interval;
+  renderPlanUI();
+});
+// 向导里任何填写动作都算「有未保存内容」，关窗前提醒
+if ($('syncModal')) {
+  $('syncModal').addEventListener('click', e => {
+    if (e.target.closest('[data-close],#syncNext')) return;
+    S.syncDirty = true;
+  });
+  $('syncModal').addEventListener('input', () => { S.syncDirty = true; });
+}
 document.addEventListener('click', e => {
   if (!e.target.closest('.menu-wrap')) closeSettingsMenu();
   if (e.target.classList.contains('modal')) {
@@ -1530,7 +1606,7 @@ document.addEventListener('click', e => {
     if (e.target.id === 'settingsModal') closeSettings();
     if (e.target.id === 'tokenModal') closeToken();
     if (e.target.id === 'logsModal') closeLogs();
-    if (e.target.id === 'syncModal') { $('syncModal').classList.remove('show'); S.editingSync = null; }
+    if (e.target.id === 'syncModal') { closeSyncModal(); }
     if (e.target.id === 'appearanceModal') $('appearanceModal').classList.remove('show');
     if (e.target.id === 'syncDefaultsModal') $('syncDefaultsModal').classList.remove('show');
     if (e.target.id === 'infoModal') $('infoModal').classList.remove('show');
@@ -1556,7 +1632,11 @@ document.addEventListener('click', e => {
     sessionStorage.setItem('warnDismissed', '1');
     return;
   }
-  if (t.dataset.close) { $(t.dataset.close).classList.remove('show'); return; }
+  if (t.dataset.close) {
+    if (t.dataset.close === 'syncModal') { closeSyncModal(); return; }
+    $(t.dataset.close).classList.remove('show');
+    return;
+  }
   if (t.id === 'settingsBtn') { toggleSettingsMenu(); return; }
   if (t.dataset.menu) { menuAction(t.dataset.menu); return; }
   if (t.dataset.themeSet) { setTheme(t.dataset.themeSet); return; }
@@ -1619,8 +1699,13 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeSettingsMenu(); closeSettings(); closeToken(); closeLogs(); closeAccount();
-    ['syncModal', 'appearanceModal', 'syncDefaultsModal', 'infoModal'].forEach(id => $(id).classList.remove('show')); }
+  if (e.key === 'Escape') {
+    closeSettingsMenu(); closeSettings(); closeToken(); closeLogs(); closeAccount();
+    if ($('syncModal').classList.contains('show')) { closeSyncModal(); } else {
+      $('syncModal').classList.remove('show');
+    }
+    ['appearanceModal', 'syncDefaultsModal', 'infoModal'].forEach(id => $(id).classList.remove('show'));
+  }
   if (e.key === 'Enter' && (e.target.id === 'shareLink' || e.target.id === 'sharePwd')) addShare();
 });
 

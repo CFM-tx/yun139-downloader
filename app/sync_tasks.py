@@ -89,7 +89,10 @@ def schedule_text(t: dict) -> str:
     if mode == "weekly":
         hh, mm = _at_of(t)
         return f"每周{WEEK_NAMES[int(t.get('weekday') or 0) % 7][1]} {hh:02d}:{mm:02d}"
-    return f"每 {int(t.get('interval_min') or 60)} 分钟"
+    n = int(t.get("interval_min") or 60)
+    if n >= 1440 and n % 1440 == 0:
+        return f"每 {n // 1440} 天"
+    return f"每 {n} 分钟"
 
 
 def normalize_local_dir(raw: str) -> str:
