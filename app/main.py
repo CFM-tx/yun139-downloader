@@ -267,6 +267,12 @@ async def get_config():
     c["mail_cookies"] = ""
     c["access_token_enabled"] = auth.enabled()
     c["access_token_source"] = auth.source()
+    tz = time.strftime("%Z") or ""
+    # 没设 TZ 时 glibc 会返回 "+08" 这种，前端只保留偏移量就够了
+    c["timezone"] = "" if tz[:1] in "+-0123456789" else tz
+    off = -time.timezone if not time.localtime().tm_isdst else -time.altzone
+    hh, mm = divmod(abs(off) // 60, 60)
+    c["timezone_offset"] = f"UTC{'+' if off >= 0 else '-'}{hh:02d}:{mm:02d}"
     c["access_token_path"] = str(auth.settings_path())
     c["panel_password_set"] = auth.enabled()
     c["panel_password_source"] = auth.source()

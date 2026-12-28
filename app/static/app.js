@@ -7,6 +7,8 @@ const S = {
   filter: '', history: [], peak: 0, account: null, mode: 'authorization',
   lastAccount: null, version: null, lastStatus: {}, logTimer: null, logDebounce: null,
   syncs: [], editingSync: null, prefs: readUiPrefs(), mounts: [],
+  syncStep: 1, syncCrumb: [{id: 'root', name: '全部文件'}], syncPick: '/', syncItems: [],
+  syncPlan: {mode: 'interval', at: '21:00', weekday: 0, catchUp: true, runNow: true},
 };
 
 function readUiPrefs() {
@@ -920,27 +922,283 @@ function renderSyncs() {
   }).join('');
 }
 
-function openSyncModal(row) {
+// ---------------- 同步任务向导：文件夹 → 保存位置 → 执行计划 ----------------
+function syncPathOf(crumb) {
+  return '/' + crumb.slice(1).map(c => c.name).join('/');
+}
+
+function renderSyncSteps() {
+  document.querySelectorAll('#syncSteps .step').forEach(el => {
+    const n = Number(el.dataset.step);
+    el.classList.toggle('active', n === S.syncStep);
+    el.classList.toggle('done', n < S.syncStep);
+  });
+  document.querySelectorAll('#syncModal .sync-panel').forEach(el => {
+    el.hidden = Number(el.dataset.panel) !== S.syncStep;
+  });
+  $('syncBack').hidden = S.syncStep === 1;
+  const prev = $('syncPrev');
+  if (prev) prev.hidden = S.syncStep === 1;
+  renderPlanUI();
+  $('syncNext').textContent = S.syncStep === 1 ? '下一步：保存位置'
+    : S.syncStep === 2 ? '下一步：执行计划'
+      : (S.editingSync ? '保存修改' : (S.syncPlan.runNow ? '创建并开始同步' : '仅创建任务'));
+  const note = $('syncStepNote');
+  if (S.syncStep === 1) {
+    note.textContent = S.syncPick && S.syncPick !== '/'
+      ? `将同步 ${S.syncPick}（含所有子文件夹）` : '一次选择一个网盘文件夹';
+  } else if (S.syncStep === 2) {
+    note.textContent = '目标：' + (S.cfg.download_root || '/downloads').replace(/\/$/, '')
+      + '/' + ($('syncLocal').value.trim() || '139同步');
+  } else if (S.editingSync) {
+    note.textContent = '保存后按新计划重排下次检查时间';
+  } else if (S.syncPlan.runNow) {
+    note.textContent = '创建后立即开始首次检查，之后按计划自动执行';
+  } else {
+    note.textContent = '只保存任务，之后在列表里手动开始';
+  }
+}
+
+const WEEK_CN = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+function syncTzLabel() {
+  const tz = (S.cfg && S.cfg.timezone) || '';
+  const off = (S.cfg && S.cfg.timezone_offset) || '';
+  return [tz, off].filter(Boolean).join(' · ') || '本地时区';
+}
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function fmtPlanTime(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
+    + `${WEEK_CN[(d.getDay() + 6) % 7]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function planNextTimes(plan, count) {
+  const out = [];
+  const now = Date.now();
+  if (plan.mode === 'interval') {
+    const step = Math.max(5, Number(plan.interval || 60)) * 60000;
+    for (let i = 1; i <= count; i += 1) out.push(new Date(now + i * step));
+    return out;
+  }
+  const [hh, mm] = (plan.at || '21:00').split(':').map(Number);
+  const base = new Date();
+  base.setHours(hh || 0, mm || 0, 0, 0);
+  if (plan.mode === 'daily') {
+    if (base.getTime() <= now) base.setDate(base.getDate() + 1);
+    for (let i = 0; i < count; i += 1) {
+      out.push(new Date(base));
+      base.setDate(base.getDate() + 1);
+    }
+    return out;
+  }
+  const target = Number(plan.weekday || 0);
+  let delta = (target - ((new Date().getDay() + 6) % 7) + 7) % 7;
+  if (delta === 0 && base.getTime() <= now) delta = 7;
+  base.setDate(base.getDate() + delta);
+  for (let i = 0; i < count; i += 1) {
+    out.push(new Date(base));
+    base.setDate(base.getDate() + 7);
+  }
+  return out;
+}
+
+function renderPlanUI() {
+  const plan = S.syncPlan;
+  document.querySelectorAll('#syncPlanModes .plan-mode').forEach(b => {
+    b.classList.toggle('active', b.dataset.plan === plan.mode);
+  });
+  $('syncPlanInterval').hidden = plan.mode !== 'interval';
+  $('syncPlanAt').hidden = plan.mode === 'interval';
+  $('syncWeekdayField').hidden = plan.mode !== 'weekly';
+  $('syncTz').textContent = syncTzLabel();
+  const title = plan.mode === 'interval'
+    ? `每 ${Math.max(5, Number(plan.interval || 60))} 分钟检查`
+    : plan.mode === 'daily'
+      ? `每天 ${plan.at} 检查`
+      : `每${WEEK_CN[Number(plan.weekday || 0)]} ${plan.at} 检查`;
+  $('syncPlanTitle').textContent = title;
+  const tz = (S.cfg && S.cfg.timezone) || '';
+  $('syncPlanNext').innerHTML = planNextTimes(plan, 3)
+    .map(d => `<li>${fmtPlanTime(d)}${tz ? ' ' + tz : ''}</li>`).join('');
+  const first = $('syncFirstBlock');
+  if (first) first.hidden = !!S.editingSync;
+}
+
+function syncPlanFromForm() {
+  const plan = S.syncPlan;
+  plan.interval = Number($('syncInterval').value || 60);
+  const at = $('syncAtTime').value || '21:00';
+  plan.at = at.length === 5 ? at : '21:00';
+  plan.weekday = Number($('syncWeekday').value || 0);
+  plan.catchUp = $('syncCatchUp').checked;
+  const first = document.querySelector('input[name="syncFirst"]:checked');
+  plan.runNow = !first || first.value === 'now';
+  return plan;
+}
+
+function renderSyncCrumb() {
+  const el = $('syncCrumb');
+  if (!el) return;
+  el.innerHTML = S.syncCrumb.map((c, i) => {
+    const last = i === S.syncCrumb.length - 1;
+    return `<button type="button" class="${last ? 'cur' : ''}" data-sync-crumb="${i}">${esc(c.name)}</button>`
+      + (last ? '' : '<span>›</span>');
+  }).join('');
+}
+
+function renderSyncDirs() {
+  const box = $('syncDirList');
+  if (!box) return;
+  const base = syncPathOf(S.syncCrumb);
+  const rows = (S.syncItems || []).map((it, i) => {
+    const path = (base === '/' ? '' : base) + '/' + it.name;
+    const picked = S.syncPick === path;
+    return `<li class="dir-row${picked ? ' picked' : ''}">
+      <button class="pick" type="button" data-sync-pick="${i}">
+        <span class="dot"></span><span class="ico">📁</span><span class="nm2">${esc(it.name)}</span>
+      </button>
+      <button class="enter" type="button" data-sync-enter="${i}">进入 ›</button>
+    </li>`;
+  }).join('');
+  box.innerHTML = rows || '<div class="empty">这个目录下没有子文件夹，直接按「下一步」同步当前目录即可</div>';
+}
+
+async function loadSyncDirs(id) {
+  const box = $('syncDirList');
+  box.innerHTML = '<div class="empty">读取中…</div>';
+  try {
+    const r = await api('/browse?id=' + encodeURIComponent(id || 'root') + '&limit=200');
+    S.syncItems = (r.items || []).filter(it => it.is_dir);
+    renderSyncDirs();
+  } catch (e) {
+    S.syncItems = [];
+    box.innerHTML = '<div class="empty">读取失败：' + esc(e.message)
+      + '<br>先在「网盘文件」页登录移动云盘，再回来选文件夹</div>';
+  }
+}
+
+async function enterSyncDir(idx) {
+  const it = S.syncItems[idx];
+  if (!it) return;
+  S.syncCrumb = S.syncCrumb.concat([{id: it.id, name: it.name}]);
+  S.syncPick = syncPathOf(S.syncCrumb);
+  renderSyncCrumb();
+  renderSyncSteps();
+  await loadSyncDirs(it.id);
+}
+
+function pickSyncDir(idx) {
+  const it = S.syncItems[idx];
+  if (!it) return;
+  const base = syncPathOf(S.syncCrumb);
+  S.syncPick = (base === '/' ? '' : base) + '/' + it.name;
+  renderSyncDirs();
+  renderSyncSteps();
+}
+
+async function syncCrumbGo(i) {
+  i = Number(i);
+  if (i < 0 || i >= S.syncCrumb.length) return;
+  S.syncCrumb = S.syncCrumb.slice(0, i + 1);
+  S.syncPick = syncPathOf(S.syncCrumb);
+  renderSyncCrumb();
+  renderSyncSteps();
+  await loadSyncDirs(S.syncCrumb[i].id);
+}
+
+async function locateSyncPath(path) {
+  const parts = String(path || '').split('/').filter(Boolean);
+  S.syncCrumb = [{id: 'root', name: '全部文件'}];
+  let id = 'root';
+  for (const part of parts) {
+    let items = [];
+    try {
+      const r = await api('/browse?id=' + encodeURIComponent(id) + '&limit=200');
+      items = (r.items || []).filter(it => it.is_dir);
+    } catch (e) { break; }
+    const hit = items.find(it => it.name === part);
+    if (!hit) break;
+    S.syncCrumb.push({id: hit.id, name: hit.name});
+    id = hit.id;
+  }
+  // 解析到一半失败也不影响：选中的路径原样保留，用户可以重新点选
+  S.syncPick = path || '/';
+  renderSyncCrumb();
+  renderSyncSteps();
+  await loadSyncDirs(id);
+}
+
+function syncStepNext() {
+  if (S.syncStep === 1) {
+    if (!S.syncPick) { toast('先选一个网盘文件夹', true); return; }
+    S.syncStep = 2;
+    renderSyncSteps();
+    $('syncLocal').focus();
+    return;
+  }
+  if (S.syncStep === 2) {
+    S.syncStep = 3;
+    renderSyncSteps();
+    return;
+  }
+  saveSync();
+}
+
+function syncStepBack() {
+  if (S.syncStep > 1) {
+    S.syncStep -= 1;
+    renderSyncSteps();
+  }
+}
+
+async function openSyncModal(row) {
   S.editingSync = row || null;
-  $('syncModalTitle').textContent = row ? '编辑同步任务' : '新建同步任务';
+  S.syncStep = 1;
+  S.syncItems = [];
+  $('syncModalTitle').textContent = row ? '编辑同步任务' : '添加同步任务';
   $('syncName').value = row ? row.name : '';
-  $('syncRemote').value = row ? row.remote_path : '/';
   $('syncLocal').value = row ? row.local_dir : (S.cfg.sync_local_dir || '139同步');
-  $('syncInterval').value = row ? row.interval_min : (S.cfg.sync_interval_min || 60);
+  S.syncPlan = {
+    mode: (row && row.schedule_mode) || 'interval',
+    interval: row ? row.interval_min : (S.cfg.sync_interval_min || 60),
+    at: (row && row.at_time) || '21:00',
+    weekday: Number((row && row.weekday) || 0),
+    catchUp: row ? row.catch_up !== false : true,
+    runNow: true,
+  };
+  $('syncInterval').value = S.syncPlan.interval;
+  $('syncAtTime').value = S.syncPlan.at;
+  $('syncWeekday').value = String(S.syncPlan.weekday);
+  $('syncCatchUp').checked = S.syncPlan.catchUp;
+  document.querySelectorAll('input[name="syncFirst"]').forEach(r => { r.checked = r.value === 'now'; });
   $('syncMax').value = row ? row.max_per_run : (S.cfg.sync_max_per_run || 50);
-  $('syncEnabled').checked = row ? !!row.enabled : true;
+  $('syncRootPath').textContent = S.cfg.download_root || '/downloads';
+  S.syncCrumb = [{id: 'root', name: '全部文件'}];
+  S.syncPick = row ? (row.remote_path || '/') : '/';
+  renderSyncCrumb();
+  renderSyncSteps();
   $('syncModal').classList.add('show');
-  setTimeout(() => $('syncName').focus(), 50);
+  if (row && row.remote_path && row.remote_path !== '/') await locateSyncPath(row.remote_path);
+  else await loadSyncDirs('root');
 }
 
 async function saveSync() {
+  const plan = syncPlanFromForm();
   const payload = {
     name: $('syncName').value.trim(),
-    remote_path: $('syncRemote').value.trim() || '/',
+    remote_path: S.syncPick || '/',
     local_dir: $('syncLocal').value.trim() || '139同步',
-    interval_min: Number($('syncInterval').value || 60),
+    interval_min: Math.max(5, Number(plan.interval || 60)),
+    schedule_mode: plan.mode,
+    at_time: plan.at,
+    weekday: plan.weekday,
+    catch_up: plan.catchUp,
     max_per_run: Number($('syncMax').value || 50),
-    enabled: $('syncEnabled').checked,
+    // 编辑时保留原来的启用状态；新建时按「首次同步」选择决定是否立即开跑
+    enabled: S.editingSync ? !!S.editingSync.enabled : !!plan.runNow,
+    run_now: S.editingSync ? false : !!plan.runNow,
   };
   try {
     if (S.editingSync) {
@@ -1231,6 +1489,20 @@ if ($('cfgDownloadSel')) {
   });
 }
 if ($('cfgDownload')) $('cfgDownload').addEventListener('input', renderDownloadHint);
+['syncInterval', 'syncAtTime', 'syncWeekday', 'syncCatchUp'].forEach(id => {
+  const el = $(id);
+  if (!el) return;
+  const onChange = () => { syncPlanFromForm(); renderPlanUI(); };
+  el.addEventListener('input', onChange);
+  el.addEventListener('change', onChange);
+});
+document.querySelectorAll('input[name="syncFirst"]').forEach(r => r.addEventListener('change', () => {
+  syncPlanFromForm();
+  if (S.syncStep === 3) renderSyncSteps();
+}));
+if ($('syncLocal')) $('syncLocal').addEventListener('input', () => {
+  if (S.syncStep === 2) renderSyncSteps();
+});
 document.addEventListener('click', e => {
   if (!e.target.closest('.menu-wrap')) closeSettingsMenu();
   if (e.target.classList.contains('modal')) {
@@ -1242,6 +1514,18 @@ document.addEventListener('click', e => {
     if (e.target.id === 'appearanceModal') $('appearanceModal').classList.remove('show');
     if (e.target.id === 'syncDefaultsModal') $('syncDefaultsModal').classList.remove('show');
     if (e.target.id === 'infoModal') $('infoModal').classList.remove('show');
+    return;
+  }
+  const planBtn = e.target.closest('#syncPlanModes .plan-mode');
+  if (planBtn && !planBtn.disabled) {
+    S.syncPlan.mode = planBtn.dataset.plan;
+    renderPlanUI();
+    return;
+  }
+  const stepEl = e.target.closest('#syncSteps .step');
+  if (stepEl && $('syncModal').classList.contains('show')) {
+    S.syncStep = Number(stepEl.dataset.step);
+    renderSyncSteps();
     return;
   }
   const t = e.target.closest('button, .nm, b');
@@ -1280,6 +1564,12 @@ document.addEventListener('click', e => {
   if (t.dataset.syncEdit) { openSyncModal(S.syncs.find(x => x.id === t.dataset.syncEdit)); return; }
   if (t.dataset.syncToggle) { syncOp(t.dataset.syncToggle, 'toggle'); return; }
   if (t.dataset.syncDrop) { syncOp(t.dataset.syncDrop, 'drop'); return; }
+  if (t.id === 'syncNext') { syncStepNext(); return; }
+  if (t.id === 'syncPrev') { syncStepBack(); return; }
+  if (t.id === 'syncBack') { syncStepBack(); return; }
+  if (t.dataset.syncPick != null) { pickSyncDir(Number(t.dataset.syncPick)); return; }
+  if (t.dataset.syncEnter != null) { enterSyncDir(Number(t.dataset.syncEnter)); return; }
+  if (t.dataset.syncCrumb != null) { syncCrumbGo(t.dataset.syncCrumb); return; }
   if (t.id === 'openShareBtn') { addShare(); return; }
   if (t.dataset.updateRecheck) { openUpdate(true); return; }
   if (t.dataset.supportTab) { switchSupport(t.dataset.supportTab); return; }

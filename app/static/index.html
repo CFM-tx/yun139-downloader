@@ -435,50 +435,103 @@
 
 
 <div class="modal" id="syncModal">
-  <div class="sheet">
+  <div class="sheet sheet-wide">
     <div class="sheet-hd">
-      <h2 id="syncModalTitle">新建同步任务</h2>
+      <button class="sync-back" type="button" id="syncBack" hidden>‹ 同步设置</button>
+      <h2 id="syncModalTitle">添加同步任务</h2>
       <button class="x" type="button" data-close="syncModal">×</button>
     </div>
     <div class="sheet-bd">
-      <p class="state-line">保存后按间隔自动执行；也可随时手动「立即同步」。</p>
-      <div class="field">
-        <label>任务名称</label>
-        <input type="text" id="syncName" maxlength="60" placeholder="例如 影视库">
-        <div class="hint">留空则用网盘目录名。</div>
-      </div>
-      <div class="field">
-        <label>网盘目录</label>
-        <input type="text" id="syncRemote" maxlength="500" placeholder="/影视/剧集">
-        <div class="hint">按目录名逐级填写，留空表示网盘根目录；只读这个目录及其子目录。</div>
-      </div>
-      <div class="field">
-        <label>本地目录</label>
-        <input type="text" id="syncLocal" maxlength="200" placeholder="139同步">
-        <div class="hint">相对于下载根目录，不能填绝对路径；建议单独建目录。</div>
-      </div>
-      <div class="set-grid">
+      <p class="state-line" id="syncLead">选择文件夹，确认保存位置，再安排检查时间。</p>
+      <ol class="sync-steps" id="syncSteps">
+        <li class="step active" data-step="1"><i>1</i><span>网盘文件夹</span></li>
+        <li class="step" data-step="2"><i>2</i><span>保存位置</span></li>
+        <li class="step" data-step="3"><i>3</i><span>执行计划</span></li>
+      </ol>
+
+      <section class="sync-panel" data-panel="1">
+        <h3>选择要同步的文件夹</h3>
+        <p class="muted">选择后会包含它的所有子文件夹。</p>
+        <div class="dir-crumb" id="syncCrumb"></div>
+        <div class="dir-list" id="syncDirList"><div class="empty">读取中…</div></div>
+        <div class="hint" id="syncDirHint">只读这个目录及其子文件夹；不删除、不覆盖本地已有文件。</div>
+      </section>
+
+      <section class="sync-panel" data-panel="2" hidden>
+        <h3>保存位置</h3>
+        <p class="muted">落在下载根目录 <code id="syncRootPath">/downloads</code> 下面。</p>
         <div class="field">
-          <label>同步间隔（分钟）</label>
-          <input type="number" id="syncInterval" min="5" max="10080" value="60">
-          <div class="hint">最短 5 分钟，最长 7 天。</div>
+          <label>本地目录</label>
+          <input type="text" id="syncLocal" maxlength="200" placeholder="139同步">
+          <div class="hint">相对下载根目录，不能填绝对路径；建议单独建目录，避免和手动下载混在一起。</div>
         </div>
         <div class="field">
-          <label>单次最多新建任务</label>
+          <label>任务名称（可选）</label>
+          <input type="text" id="syncName" maxlength="60" placeholder="例如 影视库">
+          <div class="hint">留空则用网盘目录名。</div>
+        </div>
+      </section>
+
+      <section class="sync-panel" data-panel="3" hidden>
+        <h3>检查计划</h3>
+        <p class="muted">下载器时区：<span id="syncTz">—</span></p>
+        <div class="plan-modes" id="syncPlanModes">
+          <button type="button" class="plan-mode active" data-plan="interval">固定间隔</button>
+          <button type="button" class="plan-mode" data-plan="daily">每天</button>
+          <button type="button" class="plan-mode" data-plan="weekly">每周</button>
+          <button type="button" class="plan-mode" data-plan="cron" disabled title="暂不支持自定义 Cron 表达式">Cron</button>
+        </div>
+        <div id="syncPlanInterval">
+          <label for="syncInterval">检查间隔（分钟）</label>
+          <input type="number" id="syncInterval" min="5" max="10080" value="60">
+          <div class="hint">按固定间隔重复检查，最长 7 天（10080 分钟）。</div>
+        </div>
+        <div id="syncPlanAt" hidden>
+          <div class="plan-row">
+            <div class="field">
+              <label for="syncAtTime">执行时间</label>
+              <input type="time" id="syncAtTime" value="21:00">
+            </div>
+            <div class="field" id="syncWeekdayField" hidden>
+              <label for="syncWeekday">周几</label>
+              <select id="syncWeekday">
+                <option value="0">周一</option><option value="1">周二</option>
+                <option value="2">周三</option><option value="3">周四</option>
+                <option value="4">周五</option><option value="5">周六</option>
+                <option value="6">周日</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="field compact">
+          <label for="syncMax">单次最多新建任务</label>
           <input type="number" id="syncMax" min="1" max="500" value="50">
           <div class="hint">避免一次把队列塞满，剩余文件下轮继续。</div>
         </div>
-        <div class="field check-field">
-          <input type="checkbox" id="syncEnabled" checked>
-          <label for="syncEnabled">启用定时同步</label>
-          <div class="hint">关闭后只保留配置，不自动执行。</div>
+        <div class="plan-preview">
+          <b id="syncPlanTitle">每 60 分钟检查</b>
+          <div class="muted">接下来 3 次检查</div>
+          <ul id="syncPlanNext"></ul>
         </div>
-      </div>
-      <div class="hint sync-rule">增量规则：本地缺失才下载；本地已存在且大小一致则跳过；大小不一致只记录、不覆盖；本地多余文件不删除。</div>
+        <label class="check-line"><input type="checkbox" id="syncCatchUp" checked> 错过计划后补查一次</label>
+        <div class="hint">设备恢复运行或重新登录后补查；手动暂停时不执行。</div>
+        <div class="plan-first" id="syncFirstBlock">
+          <b>首次同步</b>
+          <label class="radio-line"><input type="radio" name="syncFirst" value="now" checked>
+            <span>创建后开始<em>先检查并下载已有内容</em></span></label>
+          <label class="radio-line"><input type="radio" name="syncFirst" value="later">
+            <span>暂不开始<em>只保存任务，之后在列表里手动开始</em></span></label>
+        </div>
+        <div class="hint sync-rule">增量规则：本地缺失才下载；本地已存在且大小一致则跳过；大小不一致只记录、不覆盖；本地多余文件不删除。</div>
+      </section>
     </div>
-    <div class="sheet-ft">
-      <button type="button" data-close="syncModal">取消</button>
-      <button class="primary" type="button" id="syncSave">保存</button>
+    <div class="sheet-ft sync-ft">
+      <div class="ft-note" id="syncStepNote">一次选择一个网盘文件夹</div>
+      <div class="ft-actions">
+        <button type="button" data-close="syncModal">取消</button>
+        <button type="button" id="syncPrev" hidden>上一步</button>
+        <button class="primary" type="button" id="syncNext">下一步：保存位置</button>
+      </div>
     </div>
   </div>
 </div>

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -31,6 +32,8 @@ MAX_SCAN_ENTRIES = 20000
 # 连续失败退避：interval × 2^(streak-1)，上限 6 小时；连续失败 5 次自动停用
 MAX_BACKOFF_MIN = 360
 MAX_FAILS = 5
+SCHEDULE_MODES = ("interval", "daily", "weekly")
+WEEK_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
 def backoff_minutes(interval_min: int, streak: int) -> int:
@@ -39,6 +42,54 @@ def backoff_minutes(interval_min: int, streak: int) -> int:
     if streak <= 0:
         return base
     return min(base * (2 ** min(streak - 1, 6)), MAX_BACKOFF_MIN)
+
+
+def parse_at_time(raw) -> tuple[int, int]:
+    """解析 HH:MM，返回 (时, 分)。"""
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(raw or "").strip())
+    if not m:
+        raise ValueError("执行时间要写成 HH:MM，例如 21:00")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _at_of(t: dict) -> tuple[int, int]:
+    try:
+        return parse_at_time(t.get("at_time"))
+    except ValueError:
+        return 21, 0
+
+
+def next_run_time(t: dict, now: float | None = None) -> float:
+    """按计划算下一次执行时间。interval 从现在起算，daily/weekly 对齐到点。"""
+    now = time.time() if now is None else now
+    mode = t.get("schedule_mode") or "interval"
+    if mode not in SCHEDULE_MODES or mode == "interval":
+        return now + max(MIN_INTERVAL, int(t.get("interval_min") or 60)) * 60
+    hh, mm = _at_of(t)
+    lt = time.localtime(now)
+    if mode == "daily":
+        target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+        if target <= now:
+            target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, hh, mm, 0, 0, 0, -1))
+        return target
+    # weekly：weekday 0=周一，tm_wday 同为 0=周一
+    days = (int(t.get("weekday") or 0) - lt.tm_wday) % 7
+    target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + days, hh, mm, 0, 0, 0, -1))
+    if target <= now:
+        target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + days + 7, hh, mm, 0, 0, 0, -1))
+    return target
+
+
+def schedule_text(t: dict) -> str:
+    """给人看的计划描述，用于日志与状态。"""
+    mode = t.get("schedule_mode") or "interval"
+    if mode == "daily":
+        hh, mm = _at_of(t)
+        return f"每天 {hh:02d}:{mm:02d}"
+    if mode == "weekly":
+        hh, mm = _at_of(t)
+        return f"每周{WEEK_NAMES[int(t.get('weekday') or 0) % 7][1]} {hh:02d}:{mm:02d}"
+    return f"每 {int(t.get('interval_min') or 60)} 分钟"
 
 
 def normalize_local_dir(raw: str) -> str:
@@ -82,6 +133,14 @@ class SyncManager:
             if item.get("last_status") == "syncing":
                 item["last_status"] = "idle"
             item.setdefault("next_run", 0)
+            item.setdefault("schedule_mode", "interval")
+            item.setdefault("at_time", "21:00")
+            item.setdefault("weekday", 0)
+            item.setdefault("catch_up", True)
+            # 关闭「补查」时，停机期间错过的计划直接跳过，不集中补跑
+            if item.get("enabled") and not item.get("catch_up") \
+                    and float(item.get("next_run") or 0) <= time.time():
+                item["next_run"] = next_run_time(item)
             self.tasks[item["id"]] = item
 
     async def _save(self):
@@ -145,6 +204,11 @@ class SyncManager:
             "folder_id": t["folder_id"],
             "local_dir": t["local_dir"],
             "interval_min": t["interval_min"],
+            "schedule_mode": t.get("schedule_mode") or "interval",
+            "at_time": t.get("at_time") or "21:00",
+            "weekday": int(t.get("weekday") or 0),
+            "catch_up": bool(t.get("catch_up", True)),
+            "schedule_text": schedule_text(t),
             "max_per_run": t["max_per_run"],
             "enabled": bool(t["enabled"]),
             "status": status,
@@ -204,6 +268,24 @@ class SyncManager:
                                                            int(payload.get("interval_min") or 60)))
             except (TypeError, ValueError):
                 raise ValueError("同步间隔必须是数字（分钟）")
+        if not partial or "schedule_mode" in payload:
+            mode = str(payload.get("schedule_mode") or "interval")
+            if mode not in SCHEDULE_MODES:
+                raise ValueError("执行计划只能是 interval / daily / weekly")
+            out["schedule_mode"] = mode
+        if not partial or "at_time" in payload:
+            hh, mm = parse_at_time(payload.get("at_time") or "21:00")
+            out["at_time"] = f"{hh:02d}:{mm:02d}"
+        if not partial or "weekday" in payload:
+            try:
+                wd = int(payload.get("weekday") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("每周执行需要指定周几（0=周一，6=周日）")
+            if wd < 0 or wd > 6:
+                raise ValueError("周几只能是 0-6（0=周一，6=周日）")
+            out["weekday"] = wd
+        if not partial or "catch_up" in payload:
+            out["catch_up"] = bool(payload.get("catch_up", True))
         if not partial or "max_per_run" in payload:
             try:
                 out["max_per_run"] = max(MIN_FILES, min(MAX_FILES,
@@ -223,6 +305,8 @@ class SyncManager:
         now = time.time()
         if not clean["name"]:
             clean["name"] = remote_path.strip("/").split("/")[-1] or "139 同步"
+        run_now = bool(payload.get("run_now", True))
+        plan = dict(clean)
         t = {
             "id": uuid.uuid4().hex[:12],
             **clean,
@@ -236,13 +320,16 @@ class SyncManager:
             "last_exists": 0,
             "last_changed": 0,
             "last_scanned": 0,
-            "next_run": now if clean["enabled"] else 0,
+            # 首次同步：勾「创建后开始」就立刻检查一次，否则等下一个计划点
+            "next_run": (now if run_now else next_run_time(plan))
+            if clean["enabled"] else 0,
             "fail_streak": 0,
         }
         self.tasks[t["id"]] = t
         await self._save()
         logs.add("info", "已创建同步任务",
-                 f"{t['name']}：{t['remote_path']} → {t['local_dir']}，每 {t['interval_min']} 分钟")
+                 f"{t['name']}：{t['remote_path']} → {t['local_dir']}，{schedule_text(t)}"
+                 + ("，创建后立即检查一次" if t["next_run"] and run_now else ""))
         return self.view(t)
 
     async def update(self, tid: str, payload: dict) -> dict:
@@ -259,8 +346,8 @@ class SyncManager:
                 t["fail_streak"] = 0
                 if t.get("last_status") == "error":
                     t["last_error"] = ""
-        if "interval_min" in clean and clean["enabled"]:
-            t["next_run"] = time.time() + clean["interval_min"] * 60
+        if ({"interval_min", "schedule_mode", "at_time", "weekday"} & set(clean)) and t["enabled"]:
+            t["next_run"] = next_run_time(t)
         t["updated"] = time.time()
         await self._save()
         return self.view(t)
@@ -281,7 +368,7 @@ class SyncManager:
             raise RuntimeError("这个同步任务正在运行")
         t["last_status"] = "syncing"
         t["last_error"] = ""
-        t["next_run"] = time.time() + int(t["interval_min"]) * 60
+        t["next_run"] = next_run_time(t)
         at = asyncio.create_task(self._run(tid))
         self._running[tid] = at
         at.add_done_callback(lambda _f, _tid=tid: self._running.pop(_tid, None))
@@ -338,7 +425,7 @@ class SyncManager:
             now = time.time()
             t["last_run"] = now
             if outcome == "ok":
-                t["next_run"] = now + interval * 60
+                t["next_run"] = next_run_time(t, now)
             t["last_new"] = counts.get("new", 0)
             t["last_exists"] = counts.get("exists", 0)
             t["last_changed"] = counts.get("changed", 0)

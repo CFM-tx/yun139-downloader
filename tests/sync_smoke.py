@@ -223,4 +223,70 @@ with TestClient(app) as c:
     assert c.delete(f"/api/syncs/{sid2}").status_code == 200
     assert c.delete(f"/api/syncs/{sid3}").status_code == 200
 
+    # ---------- 计划模式（固定间隔 / 每天 / 每周） ----------
+    import time as _t
+
+    def hm(ts: float) -> str:
+        return _t.strftime("%H:%M", _t.localtime(ts))
+
+    r = c.post("/api/syncs", json={"name": "每天计划", "remote_path": "/sub", "local_dir": "每天",
+                                   "schedule_mode": "daily", "at_time": "03:30",
+                                   "catch_up": False, "run_now": False})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    sid4 = d["id"]
+    assert d["schedule_mode"] == "daily" and d["at_time"] == "03:30" and d["catch_up"] is False, d
+    assert "每天 03:30" in d["schedule_text"], d["schedule_text"]
+    assert hm(d["next_run"]) == "03:30", hm(d["next_run"])
+    assert d["next_run"] > _t.time(), "run_now=false 也应排到未来"
+    print("[OK] 每天模式：计划文案与下次执行时间（", d["schedule_text"], hm(d["next_run"]), "）")
+
+    r = c.post("/api/syncs", json={"name": "每周计划", "remote_path": "/sub", "local_dir": "每周",
+                                   "schedule_mode": "weekly", "at_time": "04:15", "weekday": 6,
+                                   "run_now": False, "catch_up": False})
+    assert r.status_code == 200, r.text
+    w = r.json()
+    sid5 = w["id"]
+    assert w["weekday"] == 6 and "周日 04:15" in w["schedule_text"], w
+    assert _t.strftime("%w", _t.localtime(w["next_run"])) == "0", "应落在周日"
+    assert hm(w["next_run"]) == "04:15", hm(w["next_run"])
+    print("[OK] 每周模式：", w["schedule_text"], hm(w["next_run"]))
+
+    r = c.post("/api/syncs", json={"name": "立即跑", "remote_path": "/sub", "local_dir": "立即",
+                                   "schedule_mode": "interval", "interval_min": 60, "run_now": True})
+    assert r.status_code == 200, r.text
+    n = r.json()
+    sid6 = n["id"]
+    assert n["enabled"] is True and abs(n["next_run"] - _t.time()) < 10, n
+    assert "每 60 分钟" in n["schedule_text"], n["schedule_text"]
+    print("[OK] run_now=true 立刻排一次检查：", n["schedule_text"])
+
+    for bad in ({"schedule_mode": "cron"}, {"schedule_mode": "daily", "at_time": "25:99"},
+                {"schedule_mode": "weekly", "weekday": 9}):
+        body = {"name": "非法", "remote_path": "/sub", "local_dir": "非法"}
+        body.update(bad)
+        r = c.post("/api/syncs", json=body)
+        assert r.status_code == 400, (bad, r.status_code, r.text)
+    print("[OK] 非法计划参数（cron / 25:99 / weekday=9）均返回 400")
+
+    r = c.patch(f"/api/syncs/{sid4}", json={"schedule_mode": "interval", "interval_min": 90})
+    assert r.status_code == 200, r.text
+    assert r.json()["schedule_mode"] == "interval" and "每 90 分钟" in r.json()["schedule_text"]
+    print("[OK] 修改计划模式即时重排：", r.json()["schedule_text"])
+
+    # 过期且不补查的计划应在加载时重排到未来
+    raw = json.loads(state_file.read_text())
+    for t in raw["tasks"]:
+        if t["id"] == sid4:
+            t["next_run"] = 1000.0
+            t["catch_up"] = False
+    state_file.write_text(json.dumps(raw))
+    main_mod.state["sync"]._load()
+    fixed = next(x for x in c.get("/api/syncs").json() if x["id"] == sid4)
+    assert fixed["next_run"] > _t.time(), fixed
+    print("[OK] 错过且不补查的计划自动重排到未来")
+
+    for sid in (sid4, sid5, sid6):
+        assert c.delete(f"/api/syncs/{sid}").status_code == 200
+
 print("\n同步任务测试全部通过，临时目录：", tmp)
