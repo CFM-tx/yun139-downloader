@@ -26,6 +26,9 @@ jobs:
         with:
           images: ghcr.io/cfm-tx/yun139-downloader
           tags: |
+            # v1.0.1 -> 1.0.1（compose 里引用的就是纯版本号）
+            type=semver,pattern={{version}}
+            # 同时保留带 v 的 tag，方便按 git tag 原样拉取
             type=ref,event=tag
             type=raw,value=latest
       - name: Build and push
