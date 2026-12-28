@@ -422,9 +422,18 @@ function switchSupport(kind) {
 }
 
 // ---------- 检查更新 ----------
-const UPDATE_METHODS = `
+function updateMethods(cur, latest) {
+  const next = (latest && latest !== '—') ? latest.replace(/^v/, '') : '';
+  return `
   <div class="up-sec">怎么更新</div>
+  <div class="up-way"><b>飞牛应用中心安装的</b>
+    应用中心 → 139 下载器 → 「安装」，选本地的 <code>yun139-downloader-${next || 'x.y.z'}.fpk</code>。
+    <br>同版本号装不上（平台会判「已安装」），所以升级包的版本必须比当前的 v${cur} 高；这一版是 v${next || '—'}，可以直接装。数据在 <code>var/data</code>，覆盖安装不丢。
+    <button class="up-copy" type="button" data-copy="1">复制校验命令</button>
+    <pre class="up-cmd">sha256sum yun139-downloader-${next || 'x.y.z'}.fpk</pre>
+  </div>
   <div class="up-way"><b>Docker Compose（自建部署）</b>
+    <button class="up-copy" type="button" data-copy="1">复制命令</button>
     <pre class="up-cmd">cd &lt;你的 compose 目录&gt;
 docker compose pull
 docker compose up -d</pre>
@@ -434,9 +443,8 @@ docker compose up -d</pre>
     在 compose 里启用 <code>watchtower</code> 服务（仓库 <code>docker-compose.deploy.yml</code> 里有现成写法），
     它会定时检查 <code>:latest</code> 并自动重启容器；面板里的版本号刷新即新版本。
   </div>
-  <div class="up-way"><b>飞牛应用中心安装的</b>
-    应用中心里有新版本时直接点「升级」；还没有上架前，用新 <code>.fpk</code> 覆盖安装，数据同样保留。
-  </div>`;
+  <p class="up-foot muted">面板只读地检查版本，不会自己拉镜像或重建容器 —— 那需要宿主 Docker 权限，容器里拿不到，也不该拿。</p>`;
+}
 
 function upRow(label, value, cls) {
   return `<div class="up-row"><span>${label}</span><b class="${cls || ''}">${value}</b></div>`;
@@ -459,8 +467,23 @@ function renderUpdate(u) {
       <button class="primary" type="button" data-update-recheck="1">重新检查</button>
       <a class="up-link" href="${u.releases_url || 'https://github.com/CFM-tx/yun139-downloader/releases'}" target="_blank" rel="noopener">发布说明</a>
     </div>
-    ${UPDATE_METHODS}
+    ${updateMethods(u.current, latest)}
     <p class="up-foot muted">版本来源：${u.source || '未获取'} · 检查结果缓存 30 分钟，强制刷新用「重新检查」。</p>`;
+  body.querySelectorAll('[data-copy]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pre = btn.parentElement.querySelector('.up-cmd');
+      const text = pre ? pre.textContent : '';
+      const done = () => { btn.textContent = '已复制'; setTimeout(() => { btn.textContent = '复制命令'; }, 1500); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => toast('复制失败，请手动选择文本', true));
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动选择文本', true); }
+        document.body.removeChild(ta);
+      }
+    });
+  });
   updateMenuHint(u);
 }
 

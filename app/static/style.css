@@ -643,6 +643,17 @@ html[data-theme="dark"] .support-tab.active { background: rgba(255, 255, 255, .1
   line-height: 1.7;
   overflow: auto;
 }
+.up-copy {
+  margin: 4px 0 0;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.up-copy:hover { color: var(--blue); border-color: var(--blue); }
 .up-foot { margin: 10px 0 0; font-size: 11.5px; line-height: 1.6; }
 .up-badge { color: var(--blue); }
 html[data-theme="dark"] .up-new { background: rgba(81, 133, 255, .14); }
