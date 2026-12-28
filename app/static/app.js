@@ -236,6 +236,12 @@ const SUPPORT_IMGS = {
   alipay: {src: '/static/support-alipay.png', file: '支付宝赞赏码.png'},
 };
 
+// 每种收款码下面的一句操作指引
+const SUPPORT_CAPTIONS = {
+  wechat: '保存收款码后，在微信中从相册扫一扫，金额随心。',
+  alipay: '保存收款码后，打开支付宝「扫一扫」，金额随心。',
+};
+
 // 带版本参数，换图后不用教用户清缓存
 function supportSrc(kind) {
   const conf = SUPPORT_IMGS[kind] || SUPPORT_IMGS.wechat;
@@ -246,7 +252,7 @@ function supportSrc(kind) {
 const INFO = {
   support: {
     title: '支持作者',
-    body: `<p>如果它让你的下载省心了一点，欢迎请我喝杯咖啡。</p>
+    body: `<p class="support-lead">如果它让你的下载省心了一点，<br>欢迎请我喝杯咖啡。</p>
       <p class="muted">你的支持，是继续维护和改进的动力。</p>
       <div class="support-box">
         <div class="support-tabs">
@@ -260,9 +266,11 @@ const INFO = {
             <code>app/static/support-alipay.png</code> 后重启容器。
           </div>
         </div>
+        <p class="support-caption" id="supportCaption">${SUPPORT_CAPTIONS.wechat}</p>
+        <p class="support-tip">打赏完全自愿，不打赏不影响任何功能；打赏与本项目、飞牛官方、中国移动均无关联。</p>
         <a class="support-save" id="supportSave" href="${supportSrc('wechat')}"
            download="${SUPPORT_IMGS.wechat.file}">保存收款码</a>
-        <p class="support-tip">打赏完全自愿，不打赏不影响任何功能；打赏与本项目、飞牛官方、中国移动均无关联。</p>
+        <p class="support-thanks">♡ 谢谢你的支持。</p>
       </div>
       <ul class="info-list">
         <li>给 <a href="https://github.com/CFM-tx/yun139-downloader" target="_blank" rel="noopener">项目主页</a> 点一个 Star。</li>
@@ -298,7 +306,9 @@ function switchSupport(kind) {
     b.classList.toggle('active', b.dataset.supportTab === kind));
   const img = $('supportImg');
   const save = $('supportSave');
+  const cap = $('supportCaption');
   const url = supportSrc(kind);
+  if (cap) cap.textContent = SUPPORT_CAPTIONS[kind] || SUPPORT_CAPTIONS.wechat;
   if (img) {
     img.hidden = false;
     img.src = url;

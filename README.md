@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.6` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v2.3.7` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -127,7 +127,7 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 
 识别不到时如实显示「通用 Linux」，不猜。识别结果也写进启动日志与诊断包 `runtime.json`；`/api/version` 返回 `nas.id/name/version/label/container`。
 
-## 支持作者与赞赏码（v2.3.6）
+## 支持作者与赞赏码（v2.3.7）
 
 设置 → 关于项目 → 支持作者，是「微信 / 支付宝」双标签的赞赏码弹窗，微信或支付宝收款码由部署方自己提供：
 
