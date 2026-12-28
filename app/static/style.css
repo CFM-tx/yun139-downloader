@@ -765,3 +765,6 @@ html[data-theme="dark"] input#syncCron{background:#151a22;border-color:#242b36;c
 html[data-theme="dark"] .dir-more button{background:#151a22;border-color:#242b36;color:#c3cad6}
 .sync-task .sync-progress{color:var(--blue)}
 html[data-theme="dark"] .sync-task .sync-progress{color:#8fb0ff}
+
+/* 下载目录：只有选「自定义路径」时才露出输入框，平时只留一个下拉 */
+#cfgDownload.is-hidden { display: none; }

@@ -20,16 +20,25 @@ assert manifest["desktop_uidir"] == "ui"
 print("[OK] manifest：", manifest["display_name"], manifest["version"])
 
 privilege = json.loads((PKG / "config" / "privilege").read_text())
-assert privilege["defaults"]["run-as"] == "package"
+# 生命周期脚本要以 root 给数据/下载目录 chown，容器本身仍按 /data 属主降权
+assert privilege["defaults"]["run-as"] == "root"
 assert privilege["username"] == "docker-yun139-downloader"
-print("[OK] privilege：package 用户")
+for cb in ("install_callback", "upgrade_callback", "config_callback"):
+    assert (PKG / "cmd" / cb).exists(), cb
+print("[OK] privilege：root 生命周期脚本（install/upgrade/config 回调齐全）")
 
 resource = json.loads((PKG / "config" / "resource").read_text())
 project = resource["docker-project"]["projects"][0]
 assert project == {"name": "yun139-downloader", "path": "docker"}
-assert [s["name"] for s in resource["data-share"]["shares"]] == ["downloads"]
+assert [s["name"] for s in resource["data-share"]["shares"]] == ["downloads", "downloads2"]
 assert resource["api-scope"] == ["trim.system.getPlatformConfig"]
 print("[OK] resource：Docker 项目、downloads 共享、平台配置 Scope")
+
+for wiz in ("install", "config"):
+    steps = json.loads((PKG / "wizard" / wiz).read_text())
+    fields = [i["field"] for st in steps for i in st["items"] if "field" in i]
+    assert fields == ["wizard_download_dir", "wizard_download_dir2"], (wiz, fields)
+print("[OK] wizard：安装/配置都有主目录与第二目录")
 
 ui = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]["yun139-downloader.main"]
 assert ui["port"] == manifest["service_port"] and ui["type"] == "iframe"
@@ -38,10 +47,13 @@ print("[OK] 桌面入口：", ui["title"], "port", ui["port"])
 compose = (PKG / "app" / "docker" / "docker-compose.yaml").read_text()
 assert f"yun139-downloader:{version}" in compose
 assert "container_name: yun139-downloader" in compose
-assert "${TRIM_SERVICE_PORT}:8500" in compose
-assert "/var/apps/yun139-downloader/shares/downloads:/downloads" in compose
+assert "${TRIM_SERVICE_PORT:-8500}:8500" in compose
+assert "${wizard_download_dir:-/var/apps/yun139-downloader/shares/downloads}:/downloads" in compose
+assert "${wizard_download_dir2:-/var/apps/yun139-downloader/shares/downloads2}:/downloads2" in compose
+assert "TRIM_DATA_ACCESSIBLE_PATHS" in compose, "授权目录要透传进容器，面板才能识别"
+assert "PUID: \"${PUID:-}\"" in compose and "1000:1001" not in compose
 assert "/var/run/trim_open_gateway_apiscope.socket" in compose
-print("[OK] compose：镜像版本、端口、downloads 卷、API socket")
+print("[OK] compose：镜像版本、端口、双下载目录、授权目录透传、无写死 PUID")
 
 main = (PKG / "cmd" / "main").read_text()
 assert "CONTAINER_NAME=\"yun139-downloader\"" in main

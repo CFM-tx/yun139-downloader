@@ -14,6 +14,9 @@ services:
       FNOS_APP_NAME: yun139-downloader
       NAS_TYPE: fnos
       TRIM_API_TOKEN: ${TRIM_API_TOKEN:-}
+      # 应用设置里「授权目录」的结果（宿主路径，: 分隔）：透传进容器，
+      # 面板就能告诉用户「已授权但没挂进容器」，不必让人去猜 compose
+      TRIM_DATA_ACCESSIBLE_PATHS: "${TRIM_DATA_ACCESSIBLE_PATHS:-}"
       PANEL_FRAME_ANCESTORS: "'self' http://192.168.1.200:* https://nas.fnos88.xyz https://*.fnos88.xyz"
       # 不写死 PUID/PGID：飞牛的包用户 uid/gid 因机器而异（实测 960:955），
       # 写死 1000/1001 会让 /data（700，属主 960）不可写 → 启动自检 fatal、无限重启。

@@ -1,0 +1,79 @@
+"""下载目录候选的冒烟测试（不依赖网络、不依赖飞牛）。
+
+覆盖：容器真实挂载点会列出；应用设置里授权的目录（TRIM_DATA_ACCESSIBLE_PATHS）
+已挂进容器的算候选、没挂进来的标 missing；重复路径不重复列出。
+
+运行：python tests/mounts_smoke.py
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import preflight  # noqa: E402
+
+FAILED = []
+
+
+def check(name: str, cond: bool, extra: str = "") -> None:
+    if cond:
+        print(f"[OK] {name}")
+    else:
+        print(f"[FAIL] {name} {extra}")
+        FAILED.append(name)
+
+
+def paths(items):
+    return [i["path"] for i in items]
+
+
+tmp = Path(tempfile.mkdtemp(prefix="mounts-smoke-"))
+ok_dir = tmp / "ok"
+ok_dir.mkdir()
+ro_dir = tmp / "ro"
+ro_dir.mkdir()
+ro_dir.chmod(0o555)
+missing = tmp / "not-mounted"
+
+saved = os.environ.get("TRIM_DATA_ACCESSIBLE_PATHS")
+
+# 1) 没有授权目录：只列真实挂载点（挂在 / 下的临时目录不会出现在 mountinfo 里，
+#    所以这里只校验「每个结果都带 source」）
+os.environ.pop("TRIM_DATA_ACCESSIBLE_PATHS", None)
+base = preflight.list_mounts()
+check("无授权变量时不报错", isinstance(base, list))
+check("每项都有 source 字段", all("source" in i for i in base))
+
+# 2) 授权目录：存在且可写 / 存在但只读 / 不存在，三种都要如实反映
+os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = f"{ok_dir}:{ro_dir}:{missing}:{ok_dir}"
+items = preflight.list_mounts()
+by_path = {i["path"]: i for i in items}
+check("授权目录出现在列表里", str(ok_dir) in by_path)
+check("授权目录标成 authorized", by_path.get(str(ok_dir), {}).get("source") == "authorized")
+check("授权目录可写", by_path.get(str(ok_dir), {}).get("writable") is True)
+check("只读目录标成不可写", by_path.get(str(ro_dir), {}).get("writable") is False)
+check("未挂载的授权目录标 missing", by_path.get(str(missing), {}).get("state") == "missing")
+check("未挂载的授权目录不可写", by_path.get(str(missing), {}).get("writable") is False)
+check("重复路径只列一次", paths(items).count(str(ok_dir)) == 1)
+
+# 3) 非绝对路径、空串要被忽略
+os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = ":relative/path::"
+check("非法路径被忽略", all(i["path"].startswith("/") for i in preflight.list_mounts()))
+
+if saved is None:
+    os.environ.pop("TRIM_DATA_ACCESSIBLE_PATHS", None)
+else:
+    os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = saved
+ro_dir.chmod(stat.S_IRWXU)
+
+print()
+if FAILED:
+    print(f"失败 {len(FAILED)} 项：", ", ".join(FAILED))
+    sys.exit(1)
+print("下载目录候选校验全部通过")

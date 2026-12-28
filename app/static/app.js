@@ -191,9 +191,15 @@ async function loadMounts() {
   S.mounts.forEach(m => {
     const o = document.createElement('option');
     o.value = m.path;
-    const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
-    o.textContent = `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
-    if (!m.writable) o.disabled = true;
+    if (m.state === 'missing') {
+      // 授权了但这台机器没把它挂进容器：列出来解释原因，但不让选
+      o.textContent = `${m.path}（已授权，未挂载进容器）`;
+      o.disabled = true;
+    } else {
+      const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
+      o.textContent = `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
+      if (!m.writable) o.disabled = true;
+    }
     sel.appendChild(o);
   });
   const custom = document.createElement('option');
@@ -202,29 +208,47 @@ async function loadMounts() {
   sel.appendChild(custom);
   const hit = S.mounts.find(m => m.path === current);
   sel.value = hit ? hit.path : '__custom__';
+  toggleCustomDir();
   renderDownloadHint();
+}
+
+// 只有选「自定义路径」时才露出输入框：平时就一个下拉，选完即用
+function toggleCustomDir() {
+  const sel = $('cfgDownloadSel');
+  const input = $('cfgDownload');
+  if (!sel || !input) return;
+  const custom = sel.value === '__custom__';
+  input.classList.toggle('is-hidden', !custom);
+  if (!custom && sel.value) input.value = sel.value;
+  return custom;
 }
 
 function renderDownloadHint() {
   const hint = $('cfgDownloadHint');
   if (!hint) return;
   const value = ($('cfgDownload').value || '').trim();
-  const writable = S.mounts.filter(m => m.writable);
+  const usable = S.mounts.filter(m => m.state !== 'missing');
+  const missing = S.mounts.filter(m => m.state === 'missing');
+  const writable = usable.filter(m => m.writable);
   hint.classList.remove('warn-text');
-  if (S.mounts.length) {
-    const list = S.mounts.map(m => `${m.path}（${m.writable ? '空间 ' + (m.free_gb ?? '?') + 'GB' : '只读'}）`);
-    hint.textContent = `容器内已挂载：${list.join('、')}。宿主路径不会自动出现，要先在 compose 里挂载。`;
-  } else {
-    hint.textContent = '容器内路径，需要和 compose 的挂载对应；没挂载的路径填进来会保存失败。';
+
+  if (!S.mounts.length) {
+    hint.textContent = '还没挂载下载目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
+    hint.classList.add('warn-text');
+    return;
   }
-  if (value && S.mounts.length && !S.mounts.some(m => m.path === value)) {
-    const under = writable.some(m => value.startsWith(m.path.replace(/\/$/, '') + '/'));
-    hint.textContent = under
-      ? `「${value}」是已挂载目录的子目录，确保它已存在且可写即可保存。`
-      : `「${value}」不是挂载点本身：宿主路径不会自动出现在容器里，保存会失败。可选：`
-        + (writable.map(m => m.path).join('、') || '（当前没有可写挂载）');
-    if (!under) hint.classList.add('warn-text');
+  if (missing.length) {
+    hint.textContent = `${missing.map(m => m.path).join('、')} 已授权但没挂进容器，到应用设置里勾选挂载后刷新。`;
+    hint.classList.add('warn-text');
+    return;
   }
+  const under = writable.some(m => value.startsWith(m.path.replace(/\/$/, '') + '/'));
+  if (value && !usable.some(m => m.path === value) && !under) {
+    hint.textContent = `「${value}」不在容器里，保存会失败。可选：${writable.map(m => m.path).join('、') || '（当前没有可写挂载）'}`;
+    hint.classList.add('warn-text');
+    return;
+  }
+  hint.textContent = '想加目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
 }
 
 async function loadVersion() {
@@ -1730,9 +1754,10 @@ async function dropShare(i) {
 if ($('cfgDownloadSel')) {
   $('cfgDownloadSel').addEventListener('change', () => {
     const v = $('cfgDownloadSel').value;
+    const custom = toggleCustomDir();
     if (v && v !== '__custom__') $('cfgDownload').value = v;
     renderDownloadHint();
-    if (v === '__custom__') $('cfgDownload').focus();
+    if (custom) $('cfgDownload').focus();
   });
 }
 if ($('cfgDownload')) $('cfgDownload').addEventListener('input', renderDownloadHint);

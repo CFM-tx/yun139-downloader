@@ -298,7 +298,7 @@ async def api_mounts():
     """容器内真实可选的目录，供面板下拉——避免把宿主路径填进容器。"""
     return {"mounts": preflight.list_mounts(),
             "uid": f"{os.getuid()}:{os.getgid()}",
-            "note": "只列出容器内已挂载的目录；宿主路径（如 /vol3/...）要先在 compose 里挂载"}
+            "note": "列出容器内可写的挂载点，以及在应用设置里授权过的目录"}
 
 
 @app.post("/api/config")

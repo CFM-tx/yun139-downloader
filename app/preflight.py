@@ -62,11 +62,22 @@ def _unescape_mountinfo(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
 
 
+def _authorized_paths() -> list[str]:
+    """应用设置里「授权目录」的结果，平台通过 TRIM_DATA_ACCESSIBLE_PATHS 告知（: 分隔）。"""
+    raw = (os.environ.get("TRIM_DATA_ACCESSIBLE_PATHS") or "").strip()
+    if not raw:
+        return []
+    return [p.strip() for p in raw.split(":") if p.strip().startswith("/")]
+
+
 def list_mounts() -> list[dict]:
     """列出容器里真正被挂进来的目录，并标出可写与剩余空间。
 
     用户最容易踩的坑：把宿主路径（例如 /vol3/...）填进面板。容器里没有这条
     路径，必须先挂载；这里把「实际能选的目录」直接摆给前端，省一轮试错。
+    用户在应用设置里授权的目录（TRIM_DATA_ACCESSIBLE_PATHS）也一并列出：
+    挂进容器的会和上面的挂载点重合，没挂进来的单独标成 state=missing，
+    面板据此直接说明「已授权但没挂进容器」，不用让人去猜 compose。
     """
     try:
         text = Path("/proc/self/mountinfo").read_text("utf-8", "replace")
@@ -99,7 +110,7 @@ def list_mounts() -> list[dict]:
         if not stat.S_ISDIR(st.st_mode):
             continue
         seen.add(path)
-        item = {"path": path, "writable": False, "free_gb": None}
+        item = {"path": path, "writable": False, "free_gb": None, "source": "mount"}
         try:
             item["free_gb"] = round(shutil.disk_usage(path).free / (1024 ** 3), 1)
         except OSError:
@@ -112,6 +123,29 @@ def list_mounts() -> list[dict]:
         except OSError:
             item["writable"] = False
         items.append(item)
+
+    for p in _authorized_paths():
+        if p in seen:
+            continue
+        seen.add(p)
+        if not os.path.isdir(p):
+            items.append({"path": p, "writable": False, "free_gb": None,
+                          "source": "authorized", "state": "missing"})
+            continue
+        item = {"path": p, "writable": False, "free_gb": None, "source": "authorized"}
+        try:
+            item["free_gb"] = round(shutil.disk_usage(p).free / (1024 ** 3), 1)
+        except OSError:
+            pass
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".probe-", dir=p)
+            os.close(fd)
+            os.unlink(tmp)
+            item["writable"] = True
+        except OSError:
+            item["writable"] = False
+        items.append(item)
+
     # /data 是应用自己的数据卷，放最前；其余按路径长度+字典序，/downloads、/downloads2 相邻
     items.sort(key=lambda x: (x["path"] != "/data", len(x["path"]), x["path"]))
     return items
