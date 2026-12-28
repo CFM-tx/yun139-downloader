@@ -20,6 +20,7 @@ import app.yun139 as y  # noqa: E402
 tmp = Path(tempfile.mkdtemp(prefix="yun139-api-"))
 os.environ["DATA_DIR"] = str(tmp / "data")
 os.environ["DOWNLOAD_ROOT"] = str(tmp / "dl")
+os.environ["PANEL_PASSWORD"] = "test-token-1234"
 Path(os.environ["DATA_DIR"]).mkdir(parents=True)
 Path(os.environ["DOWNLOAD_ROOT"]).mkdir(parents=True)
 
@@ -79,7 +80,7 @@ assert y.Yun139Client.normalize_mail_cookies(
 assert y.Yun139Client.normalize_mail_cookies("Os_Sso_Sid=a; RMKEY=b; other=1") == "Os_Sso_Sid=a; RMKEY=b; other=1"
 print("[OK] 登录 URL 可还原 Cookie")
 
-with TestClient(app) as c:
+with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     r = c.get("/api/config")
     assert r.status_code == 200, r.text
     cfg = r.json()
@@ -87,7 +88,7 @@ with TestClient(app) as c:
     assert cfg["reserve_gb"] == 1
     assert cfg["speed_limit_mbps"] == 0
     assert cfg["retry_count"] == 3 and cfg["retry_interval"] == 30
-    assert cfg["access_token_enabled"] is False
+    assert cfg["access_token_enabled"] is True  # 测试显式带了令牌
     assert cfg["sync_interval_min"] == 60 and cfg["sync_max_per_run"] == 50
     assert cfg["sync_local_dir"] == "139同步"
     print("[OK] GET /api/config（下载 / 同步默认字段）")

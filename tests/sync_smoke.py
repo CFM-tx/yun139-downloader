@@ -21,6 +21,7 @@ import app.yun139 as y
 tmp = Path(tempfile.mkdtemp(prefix="yun139-sync-"))
 os.environ["DATA_DIR"] = str(tmp / "data")
 os.environ["DOWNLOAD_ROOT"] = str(tmp / "dl")
+os.environ["PANEL_PASSWORD"] = "test-token-1234"
 Path(os.environ["DATA_DIR"]).mkdir(parents=True)
 Path(os.environ["DOWNLOAD_ROOT"]).mkdir(parents=True)
 
@@ -89,7 +90,7 @@ def wait_tasks(c: TestClient, timeout: float = 15.0) -> list[dict]:
     raise AssertionError("下载任务未结束")
 
 
-with TestClient(app) as c:
+with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     r = c.post("/api/setup", json={"mode": "authorization",
                                    "authorization": "Basic " + h.make_auth(days=1),
                                    "download_root": str(tmp / "dl")})

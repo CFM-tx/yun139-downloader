@@ -82,6 +82,15 @@ async def lifespan(app: FastAPI):
                   file=sys.stderr, flush=True)
             sys.stderr.flush()
             os._exit(2)
+    # 从没配置过令牌就自动生成一个并启用：默认开启才叫安全，默认关闭等于把配置摊在公网上
+    new_token = auth.bootstrap_default()
+    if new_token:
+        logs.add("warn", "已自动生成面板访问令牌",
+                 "首次启动，为防面板被公网访问时裸奔；令牌已写入 /data/panel_key.txt 与本次启动日志，"
+                 "可在「设置 → 访问令牌」修改。")
+        print(f"[启动] 已自动生成面板访问令牌：{new_token}\n"
+              "[启动] 浏览器打开面板时输入一次即可（会记住在 cookie 里）；"
+              "也可在 /data/panel_key.txt 查看，「设置 → 访问令牌」里修改。", flush=True)
     if not auth.enabled():
         logs.add("warn", "访问令牌验证未启用",
                  "任何能访问端口的人都能提交下载任务；建议在「设置 → 访问令牌」里启用。")
@@ -141,13 +150,13 @@ def _is_lan(ip: str) -> bool:
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api") and path not in PUBLIC_API and not auth.enabled() and not _is_lan(_client_ip(request)):
-        # 公网来源 + 没启用令牌 = 任何人可读写配置、下发任务（实测 /api/config 返回手机号明文）。
-        # 内网照旧免令牌，公网必须先在内网把「设置 → 访问令牌」打开。
+    if path.startswith("/api") and path not in PUBLIC_API and auth.source() == "none":
+        # 从没配置过令牌：启动时会自动生成一个（见 auth.bootstrap_default），
+        # 走到这里说明数据目录不可写、生成不了 —— 那就拒绝，别再裸奔。
         ip = _client_ip(request)
-        logs.add("warn", "公网访问被拒绝", f"来源 {ip} 未启用访问令牌，请在 NAS 内网打开面板启用。")
+        logs.add("warn", "接口被拒绝：没有可用令牌", f"来源 {ip}，数据目录不可写或令牌配置丢失。")
         return JSONResponse(
-            {"detail": "公网访问需要先在 NAS 内网的「设置 → 访问令牌」启用令牌", "code": "token_required"},
+            {"detail": "面板还没有访问令牌（数据目录不可写？），请查看应用日志", "code": "token_required"},
             status_code=401)
     if path.startswith("/api") and path not in PUBLIC_API and auth.enabled():
         ip = request.client.host if request.client else ""

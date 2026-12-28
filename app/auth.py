@@ -271,6 +271,31 @@ def set_enabled(enabled_flag: bool, token: str = "", current_token: str = "") ->
     _write_settings(bool(enabled_flag), token)
 
 
+def bootstrap_default() -> str | None:
+    """首次启动且没有任何令牌来源时，自动生成一个并启用。
+
+    默认关闭意味着：面板一旦被反代到公网，任何人不带令牌就能读 /api/config
+    （里面有手机号）、改下载目录、下发任务。实测就是这么裸奔的。
+    这里只在「从未配置过」时动作一次，用户之后在面板里关掉是明确的个人选择。
+    返回生成的明文，仅用于启动日志与 /data/panel_key.txt。
+    """
+    init()
+    if _state["settings"] is not None or _state["stored"] or _state["plain"]:
+        return None
+    token = secrets.token_urlsafe(9)          # 12 位，够随机也不难抄
+    _write_settings(True, token)
+    try:
+        path = cfgmod.DATA_DIR / "panel_key.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(token, "utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"[启动] 写入 panel_key.txt 失败：{e}", file=sys.stderr, flush=True)
+    return token
+
+
 def set_password(new_password: str) -> None:
     """兼容旧接口：等价于启用验证并写入新令牌。"""
     init()

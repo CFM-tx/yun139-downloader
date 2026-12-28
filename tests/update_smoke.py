@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 tmp = Path(tempfile.mkdtemp(prefix="yun139-update-"))
 os.environ["DATA_DIR"] = str(tmp / "data")
 os.environ["DOWNLOAD_ROOT"] = str(tmp / "dl")
+os.environ["PANEL_PASSWORD"] = "test-token-1234"
 os.environ["UPDATE_CACHE_TTL"] = "1800"
 Path(os.environ["DATA_DIR"]).mkdir(parents=True, exist_ok=True)
 Path(os.environ["DOWNLOAD_ROOT"]).mkdir(parents=True, exist_ok=True)
@@ -79,7 +80,7 @@ check("上游全挂带错误", "失败" in dead["error"], dead)
 # ---------- HTTP 接口 ----------
 up._tags_from_github = fake_tags([f"v{__version__}"])
 up._tags_from_ghcr = fake_tags([])
-with TestClient(app) as c:
+with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     r = c.get("/api/update?force=1")
     check("GET /api/update 200", r.status_code == 200, r.text)
     body = r.json()
