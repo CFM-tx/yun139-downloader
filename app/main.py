@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, fnos, logs, preflight, sync_tasks, sysinfo
+from . import __version__, auth, fnos, logs, preflight, sync_tasks, sysinfo, update
 from . import config as cfgmod
 from .downloader import Downloader
 from .yun139 import Yun139Client, Yun139Error
@@ -194,6 +194,17 @@ async def version():
             "nas": {"id": nas["id"], "name": nas["name"], "version": nas["version"],
                     "label": nas["label"], "container": nas["container"]},
             "preflight_ok": bool(PREFLIGHT.get("ok"))}
+
+
+# ---------- 版本检查 ----------
+@app.get("/api/update")
+async def check_update(force: bool = False):
+    """只读查一次最新版本；force=1 跳过 30 分钟缓存。"""
+    info = update.status(force=force)
+    if info["has_update"]:
+        logs.add("info", f"发现新版本 {info['latest']}",
+                 f"当前 {info['current']}，更新方式见面板「检查更新」")
+    return info
 
 
 # ---------- 日志与诊断 ----------

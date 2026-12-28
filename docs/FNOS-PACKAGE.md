@@ -60,7 +60,7 @@ chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:2.3.7
+ghcr.io/cfm-tx/yun139-downloader:2.3.8
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 

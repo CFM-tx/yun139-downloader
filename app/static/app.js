@@ -321,6 +321,79 @@ function switchSupport(kind) {
   initSupport();
 }
 
+// ---------- 检查更新 ----------
+const UPDATE_METHODS = `
+  <div class="up-sec">怎么更新</div>
+  <div class="up-way"><b>Docker Compose（自建部署）</b>
+    <pre class="up-cmd">cd &lt;你的 compose 目录&gt;
+docker compose pull
+docker compose up -d</pre>
+    配置、任务、日志都在挂载的数据卷里，换镜像不会丢。
+  </div>
+  <div class="up-way"><b>想让它自己更新</b>
+    在 compose 里启用 <code>watchtower</code> 服务（仓库 <code>docker-compose.deploy.yml</code> 里有现成写法），
+    它会定时检查 <code>:latest</code> 并自动重启容器；面板里的版本号刷新即新版本。
+  </div>
+  <div class="up-way"><b>飞牛应用中心安装的</b>
+    应用中心里有新版本时直接点「升级」；还没有上架前，用新 <code>.fpk</code> 覆盖安装，数据同样保留。
+  </div>`;
+
+function upRow(label, value, cls) {
+  return `<div class="up-row"><span>${label}</span><b class="${cls || ''}">${value}</b></div>`;
+}
+
+function renderUpdate(u) {
+  const body = $('infoBody');
+  if (!body) return;
+  const latest = u.latest || '—';
+  let state;
+  if (u.has_update) state = `<div class="up-state up-new">有新版本 ${latest}</div>`;
+  else if (u.latest) state = `<div class="up-state up-ok">已是最新版本</div>`;
+  else state = `<div class="up-state up-warn">没查到版本信息${u.error ? '：' + u.error : ''}</div>`;
+  body.innerHTML = `
+    <p class="muted">面板只读地查一次 GitHub 上的版本标签，不改动容器和镜像。</p>
+    ${upRow('当前版本', 'v' + u.current)}
+    ${upRow('最新版本', latest === '—' ? '—' : (latest.startsWith('v') ? latest : 'v' + latest))}
+    ${state}
+    <div class="up-actions">
+      <button class="primary" type="button" data-update-recheck="1">重新检查</button>
+      <a class="up-link" href="${u.releases_url || 'https://github.com/CFM-tx/yun139-downloader/releases'}" target="_blank" rel="noopener">发布说明</a>
+    </div>
+    ${UPDATE_METHODS}
+    <p class="up-foot muted">版本来源：${u.source || '未获取'} · 检查结果缓存 30 分钟，强制刷新用「重新检查」。</p>`;
+  updateMenuHint(u);
+}
+
+function updateMenuHint(u) {
+  const mv = $('menuVer');
+  const hint = $('updateHint');
+  if (mv && u && u.has_update) {
+    mv.textContent = 'v' + u.current + ' · 可更新 ' + u.latest;
+    mv.classList.add('up-badge');
+  }
+  if (hint && u) {
+    hint.textContent = u.has_update ? ('可更新到 ' + u.latest) : '已是最新版本';
+  }
+}
+
+async function openUpdate(force) {
+  $('infoTitle').textContent = '检查更新';
+  $('infoBody').innerHTML = '<p class="muted">正在检查最新版本…</p>';
+  $('infoModal').classList.add('show');
+  try {
+    const u = await api('/update' + (force ? '?force=1' : ''));
+    renderUpdate(u);
+  } catch (e) {
+    $('infoBody').innerHTML = `<p class="muted">检查失败：${e.message}</p>
+      <p class="muted">面板可能没有出网权限，可以手动看 github.com/CFM-tx/yun139-downloader/releases。</p>`;
+  }
+}
+
+// 启动后静默查一次：有新版本只改菜单脚注，不弹窗打扰
+async function silentUpdateCheck() {
+  try { updateMenuHint(await api('/update')); } catch (e) { /* 无网/无权限就算了 */ }
+}
+
 function openInfo(kind) {
   const item = INFO[kind];
   if (!item) return;
@@ -336,6 +409,7 @@ function menuAction(kind) {
   if (kind === 'download') { openSettings(); return; }
   if (kind === 'sync') { openSyncDefaults(); return; }
   if (kind === 'token') { openToken(); return; }
+  if (kind === 'update') { openUpdate(); return; }
   if (kind === 'logs') { openLogs(); return; }
   if (kind === 'support') { openInfo(kind); return; }
   if (kind === 'project') {
@@ -1138,6 +1212,7 @@ document.addEventListener('click', e => {
   if (t.dataset.syncToggle) { syncOp(t.dataset.syncToggle, 'toggle'); return; }
   if (t.dataset.syncDrop) { syncOp(t.dataset.syncDrop, 'drop'); return; }
   if (t.id === 'openShareBtn') { addShare(); return; }
+  if (t.dataset.updateRecheck) { openUpdate(true); return; }
   if (t.dataset.supportTab) { switchSupport(t.dataset.supportTab); return; }
   if (t.dataset.moreFiles) { browseMore(); return; }
   if (t.dataset.enter != null) { enterDir(t.dataset.enter); return; }
@@ -1178,6 +1253,7 @@ document.addEventListener('keydown', e => {
     });
   }
   await loadVersion();
+  silentUpdateCheck();
   try { await loadConfig(); } catch (e) { toast(e.message, true); }
   await refreshStatus();
   await loadAccount();

@@ -31,3 +31,5 @@ jobs:
         run: python tests/fnos_package_smoke.py
       - name: System detection
         run: python tests/sysinfo_smoke.py
+      - name: Update check
+        run: python tests/update_smoke.py

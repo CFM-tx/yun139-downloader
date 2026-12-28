@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.7` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v2.3.8` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -127,7 +127,7 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 
 识别不到时如实显示「通用 Linux」，不猜。识别结果也写进启动日志与诊断包 `runtime.json`；`/api/version` 返回 `nas.id/name/version/label/container`。
 
-## 支持作者与赞赏码（v2.3.7）
+## 支持作者与赞赏码（v2.3.8）
 
 设置 → 关于项目 → 支持作者，是「微信 / 支付宝」双标签的赞赏码弹窗，微信或支付宝收款码由部署方自己提供：
 
@@ -137,6 +137,22 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 - 图片缺失时弹窗会显示配置提示，不会出现破图；换图后刷新页面即可（静态资源带版本参数，必要时强制刷新）。
 
 **不要用 AI 生成或重绘收款码**：二维码只要有一个点错位就扫不出来，务必用微信/支付宝导出的原图。
+
+## 更新
+
+面板里 设置 → 系统工具 → 检查更新，会告诉你当前版本和最新版本（只读，不改容器）。
+真正换版本有三条路，数据都在挂载卷里，更新不丢配置和任务：
+
+```bash
+# 1) Compose 手动更新（compose 里 image 用 :latest 或明确版本号）
+docker compose pull && docker compose up -d
+```
+
+2) 想要「装一次之后自己升级」：在 compose 里启用 watchtower（`docker-compose.deploy.yml` 里留好了模板，
+只更新带 `watchtower.enable=true` 标签的容器）；
+3) 飞牛应用中心安装的：应用中心点「升级」，未上架前用新 `.fpk` 覆盖安装。
+
+三条路的细节、回滚、环境变量见 [`docs/UPDATE.md`](docs/UPDATE.md)。
 
 ## 飞牛 fnOS 部署
 

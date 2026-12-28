@@ -1,9 +1,10 @@
 # 生产部署样板（非 root 运行 + env_file）
-# 用法：cp .env.example .env 后改密码，再 docker compose -f docker-compose.deploy.yml up -d --build
+# 用法：cp .env.example .env 后改密码，再 docker compose -f docker-compose.deploy.yml up -d
 services:
   puller:
-    build: .
-    image: yun139-downloader:2.1.0
+    # 用发布镜像时只留 image，删掉 build；本地改代码调试再反过来
+    image: ghcr.io/cfm-tx/yun139-downloader:latest
+    # build: .
     container_name: yun139-downloader
     # 两种指定运行用户的写法，二选一：
     #   1) 直接写死 user（最直观）
@@ -33,3 +34,18 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # 给 watchtower 认领用；不启用 watchtower 时这行无害
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+  # 可选：自动更新。想「装一次之后自己升级」就把下面整段取消注释再 up -d。
+  # 只在 :latest 有新镜像时重建 puller，数据卷不动。
+  # watchtower:
+  #   image: containrrr/watchtower:1.7.1
+  #   container_name: yun139-watchtower
+  #   restart: unless-stopped
+  #   command: --label-enable --cleanup --interval 3600
+  #   environment:
+  #     - TZ=Asia/Shanghai
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
