@@ -216,7 +216,7 @@ with TestClient(app) as c:
     finally:
         st.MAX_SCAN_DIRS = old_dirs
     assert row["status"] == "ok", row
-    rows = c.get("/api/logs?limit=80").json()["items"]
+    rows = c.get("/api/logs?limit=300").json()["items"]
     assert any("扫描已截断" in x["title"] for x in rows), rows[-3:]
     print("[OK] 目录数超上限时截断遍历并写一条告警日志")
 
@@ -288,5 +288,32 @@ with TestClient(app) as c:
 
     for sid in (sid4, sid5, sid6):
         assert c.delete(f"/api/syncs/{sid}").status_code == 200
+
+    # ---------- Cron 计划 ----------
+    r = c.post("/api/syncs", json={"name": "Cron 任务", "remote_path": "/sub", "local_dir": "cron",
+                                   "schedule_mode": "cron", "cron": "0 3 * * *",
+                                   "run_now": False, "catch_up": False})
+    assert r.status_code == 200, r.text
+    cj = r.json()
+    sid7 = cj["id"]
+    assert cj["cron"] == "0 3 * * *" and cj["schedule_text"] == "Cron 0 3 * * *", cj
+    assert hm(cj["next_run"]) == "03:00", hm(cj["next_run"])
+    print("[OK] Cron 计划：", cj["schedule_text"], hm(cj["next_run"]))
+
+    for expr in ("0 3 * *", "99 3 * * *", "0 3 * * abc", "*/0 * * * *"):
+        r = c.post("/api/syncs", json={"name": "非法 cron", "remote_path": "/sub",
+                                       "local_dir": "cron-bad", "schedule_mode": "cron", "cron": expr})
+        assert r.status_code == 400, (expr, r.status_code, r.text)
+    r = c.post("/api/syncs", json={"name": "缺表达式", "remote_path": "/sub",
+                                   "local_dir": "cron-miss", "schedule_mode": "cron"})
+    assert r.status_code == 400 and "Cron" in r.text, r.text
+    print("[OK] 非法/缺失 Cron 表达式均返回 400")
+
+    r = c.patch(f"/api/syncs/{sid7}", json={"cron": "*/30 * * * *"})
+    assert r.status_code == 200 and r.json()["cron"] == "*/30 * * * *", r.text
+    assert r.json()["schedule_text"] == "Cron */30 * * * *", r.json()
+    print("[OK] 改 Cron 表达式即时重排：", r.json()["schedule_text"])
+
+    assert c.delete(f"/api/syncs/{sid7}").status_code == 200
 
 print("\n同步任务测试全部通过，临时目录：", tmp)

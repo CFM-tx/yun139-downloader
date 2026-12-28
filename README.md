@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.9` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v1.0.0` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -169,7 +169,7 @@ docker compose pull && docker compose up -d
 要点：容器建议以 `user: "1000:1001"` 或 `PUID/PGID` 运行，下载目录要对该 UID 可写。
 v2.2.0 起面板按「网盘文件 / 下载任务 / 同步任务 / 网速详情 / 分享链接」五个视图组织，设置里可改下载策略与访问令牌，顶栏「日志」可查运行事件与导出诊断包。
 
-### 下载目录怎么选（v2.3.9）
+### 下载目录怎么选（v1.0.0 起）
 
 面板里的下载目录是**容器内路径**，宿主盘必须先在 compose 里挂进来：
 

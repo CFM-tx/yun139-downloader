@@ -38,7 +38,8 @@ check("parse v 前缀", up.parse_version("v2.3.8") == (2, 3, 8))
 check("parse 无前缀", up.parse_version("2.3.8") == (2, 3, 8))
 check("parse 预发布忽略", up.parse_version("v2.3.8-rc1") is None)
 check("parse 垃圾输入", up.parse_version("latest") is None)
-check("2.3.9 比 2.3.8 新", up.is_newer("v2.3.9", "2.3.8"))
+check("同主版本更高算新", up.is_newer("v1.0.1", "1.0.0"))
+check("跨主版本不算新（2.x 是内部测试）", up.is_newer("v2.3.10", "1.0.0") is False)
 check("2.3.8 不比 2.3.8 新", not up.is_newer("v2.3.8", "2.3.8"))
 check("2.4.0 比 2.3.99 新", up.is_newer("2.4.0", "2.3.99"))
 
@@ -51,22 +52,23 @@ def fake_tags(tags):
     return lambda timeout: list(tags)
 
 
-up._tags_from_github = fake_tags(["v1.0.0", "v2.3.9", "v2.3.10", "nightly"])
-up._tags_from_ghcr = fake_tags(["2.0.0"])
+up._tags_from_github = fake_tags(["v1.0.0", "v1.1.0", "v2.3.9", "v2.3.10", "nightly"])
+up._tags_from_ghcr = fake_tags(["1.0.5"])
 info = up.status(force=True)
-check("取到最高版本", info["latest"] == "v2.3.10", info)
+check("取到同主版本最高", info["latest"] == "v1.1.0", info)
+check("2.x 内部测试 tag 被忽略", info["latest"] != "v2.3.10", info)
 check("识别出新版本", info["has_update"] is True)
 check("来源标注 github", info["source"] == "github-tags", info)
 
 # 缓存：把 gh 改成会炸的函数，非 force 时必须还读缓存
 up._tags_from_github = lambda timeout: (_ for _ in ()).throw(RuntimeError("boom"))
 cached = up.status()
-check("非 force 走缓存", cached["latest"] == "v2.3.10", cached)
+check("非 force 走缓存", cached["latest"] == "v1.1.0", cached)
 
 # GitHub 挂掉时降级到 GHCR
 cached = up.status(force=True)
 check("降级到 ghcr", cached["source"] == "ghcr-tags", cached)
-check("降级版本可比", up.parse_version(cached["latest"]) == (2, 0, 0))
+check("降级版本可比", up.parse_version(cached["latest"]) == (1, 0, 5))
 
 # 两边都挂：不抛异常，只留错误信息
 up._tags_from_ghcr = lambda timeout: (_ for _ in ()).throw(RuntimeError("boom"))

@@ -42,6 +42,10 @@ def is_newer(candidate: str, current: str = __version__) -> bool:
     c, n = parse_version(candidate), parse_version(current)
     if not c or not n:
         return False
+    # 只跟同一主版本比较：1.0.0 是首个正式版，2.x 全部是内部测试 tag，
+    # 不应该让正式版用户被提示「可以更新到 2.3.9」。
+    if c[0] != n[0]:
+        return False
     return c > n
 
 
@@ -74,15 +78,18 @@ def latest_version(force: bool = False, timeout: float = 8.0) -> dict:
         return _cache["data"]
 
     result = {"latest": "", "source": "", "error": ""}
+    current = parse_version(__version__)
+    major = current[0] if current else None
     for name, fetch in (("github-tags", _tags_from_github), ("ghcr-tags", _tags_from_ghcr)):
         try:
             versions = [(parse_version(t), t) for t in fetch(timeout)]
-            versions = [v for v in versions if v[0]]
+            # 只认同主版本：1.x 是正式线，2.x 是早期内部测试 tag，不能拿来提示升级
+            versions = [v for v in versions if v[0] and v[0][0] == major]
             if versions:
                 best = max(versions, key=lambda v: v[0])
                 result = {"latest": best[1], "source": name, "error": ""}
                 break
-            result["error"] = f"{name} 没有可识别的版本标签"
+            result["error"] = f"{name} 没有与当前主版本（{major}）匹配的版本标签"
         except Exception as exc:  # 网络/限流/解析，一律降级
             result["error"] = f"{name} 失败：{type(exc).__name__}"
 

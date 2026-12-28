@@ -26,7 +26,7 @@
 | 第二个下载落点 | `/var/apps/yun139-downloader/shares/downloads2`，宿主目录可用环境变量 `YUN139_DL2_HOST` 换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
 
-v2.3.9 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
+v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
 `/downloads`、`/downloads2` 直接选即可；填宿主路径会被明确拒绝（「容器内不存在该路径」），
 不再出现误导性的 `Permission denied`。
 
@@ -65,7 +65,7 @@ chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:2.3.9
+ghcr.io/cfm-tx/yun139-downloader:1.0.0
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 

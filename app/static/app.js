@@ -8,7 +8,8 @@ const S = {
   lastAccount: null, version: null, lastStatus: {}, logTimer: null, logDebounce: null,
   syncs: [], editingSync: null, prefs: readUiPrefs(), mounts: [],
   syncStep: 1, syncCrumb: [{id: 'root', name: '全部文件'}], syncPick: '/', syncItems: [],
-  syncPlan: {mode: 'interval', at: '21:00', weekday: 0, catchUp: true, runNow: true},
+  syncPlan: {mode: 'interval', at: '21:00', weekday: 0, catchUp: true, runNow: true, cron: '0 3 * * *'},
+  syncDirId: 'root', syncOffset: 0, syncTotal: 0, syncHasMore: false,
 };
 
 function readUiPrefs() {
@@ -911,6 +912,9 @@ function renderSyncs() {
         (row.last_changed ? ` · 大小不一致 ${row.last_changed}` : '')
       : '尚未运行';
     const err = row.last_error ? `<div class="sync-err">${esc(row.last_error)}</div>` : '';
+    const prog = running && row.scan_progress && row.scan_progress.dirs
+      ? `<div class="sync-meta sync-progress">正在扫描 ${row.scan_progress.dirs} 个目录 · ${row.scan_progress.files || 0} 个文件</div>`
+      : '';
     return `<div class="task sync-task" data-sync="${id}">
       <div class="task-top">
         <span class="fico file">${ICON.folder}</span>
@@ -920,11 +924,13 @@ function renderSyncs() {
       <div class="task-path">${ICON.dl}<span>${esc(row.remote_path)} → 本地 ${esc(row.local_dir)}</span></div>
       <div class="sync-meta"><span>${esc(row.schedule_text || `每 ${row.interval_min} 分钟`)}</span><span class="sp">·</span><span>单次最多 ${row.max_per_run} 个</span><span class="sp">·</span><span>${next}</span></div>
       <div class="sync-meta">${last}${row.fail_streak ? ` · 连续失败 ${row.fail_streak} 次` : ''}</div>
+      ${prog}
       ${err}
       <div class="task-acts">
         <button class="sm ghost" data-sync-run="${id}" ${running ? 'disabled' : ''}>${running ? '同步中…' : '立即同步'}</button>
         <button class="sm ghost" data-sync-edit="${id}">编辑</button>
         <button class="sm ghost" data-sync-toggle="${id}">${row.enabled ? '停用' : '启用'}</button>
+        ${row.last_error ? `<button class="sm ghost" data-sync-log="${id}">查看日志</button>` : ''}
         <button class="sm danger" data-sync-drop="${id}">删除</button>
       </div>
     </div>`;
@@ -979,9 +985,7 @@ function fillAtSelects(at) {
     hourSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${pad2(i)}">${pad2(i)}</option>`).join('');
   }
   if (!minSel.options.length) {
-    const mins = [];
-    for (let i = 0; i < 60; i += 5) mins.push(`<option value="${pad2(i)}">${pad2(i)}</option>`);
-    minSel.innerHTML = mins.join('');
+    minSel.innerHTML = Array.from({ length: 60 }, (_, i) => `<option value="${pad2(i)}">${pad2(i)}</option>`).join('');
   }
   hourSel.value = pad2(Number(hh) || 0);
   const m = pad2(Number(mm) || 0);
@@ -1011,9 +1015,100 @@ function fmtPlanTime(d) {
     + `${WEEK_CN[(d.getDay() + 6) % 7]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+const CRON_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+
+function cronVals(piece, lo, hi) {
+  let vals = [];
+  let wildcard = true;
+  for (const raw of String(piece || '').split(',')) {
+    const t = raw.trim();
+    if (!t) throw new Error('Cron 表达式有空字段');
+    let step = 1;
+    let body = t;
+    if (t.includes('/')) {
+      const [b, sText] = t.split('/');
+      body = b;
+      step = Number(sText);
+      if (!Number.isInteger(step) || step <= 0) throw new Error(`Cron 步长要写成数字：${t}`);
+    }
+    let start;
+    let end;
+    if (body === '*') { start = lo; end = hi; } else if (body.includes('-')) {
+      const [a, b] = body.split('-');
+      start = Number(a); end = Number(b);
+    } else {
+      start = Number(body);
+      end = step === 1 ? start : hi;
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end)) throw new Error(`Cron 里有无法识别的内容：${t}`);
+    if (start < lo || end > hi || start > end) throw new Error(`Cron 字段超出范围 ${lo}-${hi}：${t}`);
+    if (body !== '*') wildcard = false;
+    for (let v = start; v <= end; v += step) vals.push(v);
+  }
+  if (!vals.length) throw new Error('Cron 字段没有可用取值');
+  return {vals, wildcard};
+}
+
+function parseCron(expr) {
+  const parts = String(expr || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== 5) throw new Error('Cron 要写 5 段，例如 0 3 * * *（每天 03:00）');
+  const out = {expr: parts.join(' ')};
+  const names = ['minute', 'hour', 'dom', 'month', 'dow'];
+  parts.forEach((piece, i) => {
+    const [lo, hi] = CRON_RANGES[i];
+    const r = cronVals(piece, lo, hi);
+    out[names[i]] = r.vals;
+    out[`${names[i]}All`] = r.wildcard;
+  });
+  if (out.dow.includes(7)) out.dow = [...new Set(out.dow.filter(v => v !== 7).concat([0]))];
+  return out;
+}
+
+function cronDayOk(c, d) {
+  if (!c.month.includes(d.getMonth() + 1)) return false;
+  const domOk = c.dom.includes(d.getDate());
+  const dowOk = c.dow.includes(d.getDay());
+  if (c.domAll && c.dowAll) return true;
+  if (c.domAll) return dowOk;
+  if (c.dowAll) return domOk;
+  return domOk || dowOk;
+}
+
+function cronNext(c, from) {
+  const day = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const hours = [...c.hour].sort((a, b) => a - b);
+  const mins = [...c.minute].sort((a, b) => a - b);
+  for (let i = 0; i < 366 * 5; i += 1) {
+    if (cronDayOk(c, day)) {
+      for (const h of hours) {
+        for (const m of mins) {
+          const t = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m, 0, 0);
+          if (t.getTime() > from.getTime()) return t;
+        }
+      }
+    }
+    day.setDate(day.getDate() + 1);
+  }
+  return null;
+}
+
+function cronNextTimes(expr, count) {
+  const c = parseCron(expr);
+  const out = [];
+  let cur = new Date();
+  for (let i = 0; i < count; i += 1) {
+    const n = cronNext(c, cur);
+    if (!n) break;
+    out.push(n);
+    cur = n;
+  }
+  return out;
+}
+
 function planNextTimes(plan, count) {
   const out = [];
   const now = Date.now();
+  if (plan.mode === 'cron') return cronNextTimes(plan.cron, count);
   if (plan.mode === 'interval') {
     const step = Math.max(5, Number(plan.interval || 60)) * 60000;
     for (let i = 1; i <= count; i += 1) out.push(new Date(now + i * step));
@@ -1047,18 +1142,45 @@ function renderPlanUI() {
     b.classList.toggle('active', b.dataset.plan === plan.mode);
   });
   $('syncPlanInterval').hidden = plan.mode !== 'interval';
-  $('syncPlanAt').hidden = plan.mode === 'interval';
+  $('syncPlanAt').hidden = plan.mode === 'interval' || plan.mode === 'cron';
   $('syncWeekdayField').hidden = plan.mode !== 'weekly';
+  $('syncPlanCron').hidden = plan.mode !== 'cron';
   $('syncTz').textContent = syncTzLabel();
+  const errBox = $('syncCronErr');
+  let cronErr = '';
+  if (plan.mode === 'cron') {
+    try {
+      parseCron(plan.cron);
+    } catch (e) {
+      cronErr = e.message;
+    }
+  }
+  if (errBox) {
+    errBox.hidden = !cronErr;
+    errBox.textContent = cronErr;
+  }
   const title = plan.mode === 'interval'
     ? `${intervalLabel(plan.interval)}检查`
     : plan.mode === 'daily'
       ? `每天 ${plan.at} 检查`
-      : `每${WEEK_CN[Number(plan.weekday || 0)]} ${plan.at} 检查`;
+      : plan.mode === 'weekly'
+        ? `每${WEEK_CN[Number(plan.weekday || 0)]} ${plan.at} 检查`
+        : cronErr ? 'Cron 表达式有误' : `Cron ${plan.cron} 检查`;
   $('syncPlanTitle').textContent = title;
   const tz = (S.cfg && S.cfg.timezone) || '';
-  $('syncPlanNext').innerHTML = planNextTimes(plan, 3)
-    .map(d => `<li>${fmtPlanTime(d)}${tz ? ' ' + tz : ''}</li>`).join('');
+  let times = [];
+  if (!cronErr) {
+    try { times = planNextTimes(plan, 3); } catch (e) { times = []; }
+  }
+  $('syncPlanNext').innerHTML = times.length
+    ? times.map(d => `<li>${fmtPlanTime(d)}${tz ? ' ' + tz : ''}</li>`).join('')
+    : '<li>—</li>';
+  // 表达式有误时先不让提交，避免到后端才报错
+  const nextBtn = $('syncNext');
+  if (nextBtn && S.syncStep === 3) {
+    if (plan.mode === 'cron' && cronErr) nextBtn.disabled = true;
+    else if (nextBtn.textContent !== '保存中…') nextBtn.disabled = false;
+  }
   const first = $('syncFirstBlock');
   if (first) first.hidden = !!S.editingSync;
 }
@@ -1069,6 +1191,7 @@ function syncPlanFromForm() {
   plan.at = `${$('syncAtHour').value || '21'}:${$('syncAtMin').value || '00'}`;
   plan.weekday = Number($('syncWeekday').value || 0);
   plan.catchUp = $('syncCatchUp').checked;
+  plan.cron = ($('syncCron').value || '').trim();
   const first = document.querySelector('input[name="syncFirst"]:checked');
   plan.runNow = !first || first.value === 'now';
   return plan;
@@ -1120,18 +1243,36 @@ function renderSyncDirs() {
       <button class="enter" type="button" data-sync-enter="${i}">进入 ›</button>
     </li>`;
   }).join('');
-  box.innerHTML = rows || '<div class="empty">这个目录下没有子文件夹，直接按「下一步」同步当前目录即可</div>';
+  const moreRow = S.syncHasMore
+    ? `<div class="dir-more"><button type="button" id="syncMoreDirs">加载更多（已列 ${S.syncItems.length} / 共 ${S.syncTotal} 项）</button></div>`
+    : '';
+  box.innerHTML = (rows
+    ? rows + moreRow
+    : '<div class="empty">这个目录下没有子文件夹，直接按「下一步」同步当前目录即可</div>');
 }
 
-async function loadSyncDirs(id) {
+async function loadSyncDirs(id, append = false) {
   const box = $('syncDirList');
-  box.innerHTML = '<div class="empty">读取中…</div>';
+  const dirId = id || S.syncDirId || 'root';
+  if (!append) {
+    box.innerHTML = '<div class="empty">读取中…</div>';
+    S.syncItems = [];
+    S.syncOffset = 0;
+  } else {
+    const more = $('syncMoreDirs');
+    if (more) more.disabled = true;
+  }
   try {
-    const r = await api('/browse?id=' + encodeURIComponent(id || 'root') + '&limit=200');
-    S.syncItems = (r.items || []).filter(it => it.is_dir);
+    const r = await api('/browse?id=' + encodeURIComponent(dirId) + '&offset=' + (append ? S.syncOffset : 0) + '&limit=200');
+    const dirs = (r.items || []).filter(it => it.is_dir);
+    S.syncDirId = dirId;
+    S.syncItems = append ? S.syncItems.concat(dirs) : dirs;
+    S.syncOffset = Number(r.offset || 0) + (r.items || []).length;
+    S.syncTotal = Number(r.total || S.syncItems.length);
+    S.syncHasMore = !!r.has_more;
     renderSyncDirs();
   } catch (e) {
-    S.syncItems = [];
+    if (!append) S.syncItems = [];
     box.innerHTML = '<div class="empty">读取失败：' + esc(e.message)
       + '<br>先在「网盘文件」页登录移动云盘，再回来选文件夹</div>';
   }
@@ -1230,7 +1371,9 @@ async function openSyncModal(row) {
     weekday: Number((row && row.weekday) || 0),
     catchUp: row ? row.catch_up !== false : true,
     runNow: true,
+    cron: (row && row.cron) || '0 3 * * *',
   };
+  $('syncCron').value = S.syncPlan.cron;
   $('syncInterval').value = S.syncPlan.interval;
   fillAtSelects(S.syncPlan.at);
   $('syncWeekday').value = String(S.syncPlan.weekday);
@@ -1249,8 +1392,31 @@ async function openSyncModal(row) {
   else await loadSyncDirs('root');
 }
 
-function closeSyncModal() {
-  if (S.syncDirty && !confirm('这次填写还没保存，确定放弃？')) return;
+let askResolve = null;
+
+function askConfirm(text, {title = '确认', ok = '确定', danger = false} = {}) {
+  return new Promise(resolve => {
+    askResolve = resolve;
+    $('askTitle').textContent = title;
+    $('askText').textContent = text;
+    const btn = $('askOk');
+    btn.textContent = ok;
+    btn.classList.toggle('danger', !!danger);
+    btn.classList.toggle('primary', !danger);
+    $('askModal').classList.add('show');
+    btn.focus();
+  });
+}
+
+function settleAsk(value) {
+  $('askModal').classList.remove('show');
+  const fn = askResolve;
+  askResolve = null;
+  if (fn) fn(value);
+}
+
+async function closeSyncModal() {
+  if (S.syncDirty && !(await askConfirm('这次填写还没保存，确定放弃？', {ok: '放弃'}))) return;
   $('syncModal').classList.remove('show');
   S.editingSync = null;
   S.syncDirty = false;
@@ -1267,6 +1433,7 @@ async function saveSync() {
     at_time: plan.at,
     weekday: plan.weekday,
     catch_up: plan.catchUp,
+    cron: plan.cron || '',
     max_per_run: Number($('syncMax').value || 50),
     // 编辑时保留原来的启用状态；新建时按「首次同步」选择决定是否立即开跑
     enabled: S.editingSync ? !!S.editingSync.enabled : !!plan.runNow,
@@ -1302,7 +1469,9 @@ async function syncOp(id, action) {
         method: 'PATCH', body: JSON.stringify({enabled: !row.enabled})});
       toast(row.enabled ? '已停用定时同步' : '已启用定时同步');
     } else if (action === 'drop') {
-      if (!confirm('删除这个同步任务？已下载的文件和下载队列不受影响。')) return;
+      const row = S.syncs.find(x => x.id === id) || {};
+      if (!(await askConfirm('删除「' + (row.name || '该任务') + '」这个同步任务？已下载的文件和下载队列不受影响。',
+        {title: '删除同步任务', ok: '删除', danger: true}))) return;
       await api('/syncs/' + encodeURIComponent(id), {method: 'DELETE'});
       toast('同步任务已删除');
     }
@@ -1483,7 +1652,7 @@ function logLevelLabel(l) {
 }
 
 async function clearLogs() {
-  if (!confirm('清空当前面板日志？诊断包也会随之变空。')) return;
+  if (!(await askConfirm('清空当前面板日志？诊断包也会随之变空。', {ok: '清空', danger: true}))) return;
   try { await api('/logs', {method: 'DELETE'}); await loadLogs(); toast('日志已清空'); }
   catch (e) { toast(e.message, true); }
 }
@@ -1591,6 +1760,17 @@ if ($('syncInterval')) $('syncInterval').addEventListener('change', () => {
   $('syncInterval').value = S.syncPlan.interval;
   renderPlanUI();
 });
+if ($('syncCron')) $('syncCron').addEventListener('input', () => {
+  syncPlanFromForm();
+  renderPlanUI();
+});
+if ($('askOk')) $('askOk').addEventListener('click', () => settleAsk(true));
+document.querySelectorAll('#syncPlanCron .preset').forEach(btn => btn.addEventListener('click', () => {
+  S.syncPlan.cron = btn.dataset.cron;
+  $('syncCron').value = S.syncPlan.cron;
+  S.syncDirty = true;
+  renderPlanUI();
+}));
 // 向导里任何填写动作都算「有未保存内容」，关窗前提醒
 if ($('syncModal')) {
   $('syncModal').addEventListener('click', e => {
@@ -1607,9 +1787,21 @@ document.addEventListener('click', e => {
     if (e.target.id === 'tokenModal') closeToken();
     if (e.target.id === 'logsModal') closeLogs();
     if (e.target.id === 'syncModal') { closeSyncModal(); }
+    if (e.target.id === 'askModal') { settleAsk(false); }
     if (e.target.id === 'appearanceModal') $('appearanceModal').classList.remove('show');
     if (e.target.id === 'syncDefaultsModal') $('syncDefaultsModal').classList.remove('show');
     if (e.target.id === 'infoModal') $('infoModal').classList.remove('show');
+    return;
+  }
+  const t = e.target.closest('button, .nm, b');
+  if (!t) return;
+  if (t.id === 'syncMoreDirs') { loadSyncDirs(S.syncDirId || 'root', true); return; }
+  if (t.dataset.syncLog) {
+    const row = S.syncs.find(x => x.id === t.dataset.syncLog);
+    openLogs().then(() => {
+      $('logSearch').value = (row && row.name) || '';
+      loadLogs();
+    });
     return;
   }
   const planBtn = e.target.closest('#syncPlanModes .plan-mode');
@@ -1624,8 +1816,6 @@ document.addEventListener('click', e => {
     renderSyncSteps();
     return;
   }
-  const t = e.target.closest('button, .nm, b');
-  if (!t) return;
   if (t.dataset.tab) { switchTab(t.dataset.tab); return; }
   if (t.dataset.dismiss) {
     $(t.dataset.dismiss).hidden = true;
@@ -1633,6 +1823,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.dataset.close) {
+    if (t.dataset.close === 'askModal') { settleAsk(false); return; }
     if (t.dataset.close === 'syncModal') { closeSyncModal(); return; }
     $(t.dataset.close).classList.remove('show');
     return;
@@ -1701,6 +1892,7 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     closeSettingsMenu(); closeSettings(); closeToken(); closeLogs(); closeAccount();
+    if ($('askModal').classList.contains('show')) { settleAsk(false); }
     if ($('syncModal').classList.contains('show')) { closeSyncModal(); } else {
       $('syncModal').classList.remove('show');
     }
@@ -1749,6 +1941,11 @@ document.addEventListener('keydown', e => {
   setInterval(() => {
     if (!document.hidden && S.tab === 'sync') loadSyncs();
   }, 8000);
+  // 同步正在跑时加密刷新，让扫描进度/下载计数能看到变化
+  setInterval(() => {
+    if (document.hidden || S.tab !== 'sync') return;
+    if ((S.syncs || []).some(x => x.status === 'syncing')) loadSyncs();
+  }, 1500);
   setInterval(() => {
     if (!document.hidden && S.tab === 'share') loadShares();
   }, 15000);

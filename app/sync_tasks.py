@@ -32,7 +32,7 @@ MAX_SCAN_ENTRIES = 20000
 # 连续失败退避：interval × 2^(streak-1)，上限 6 小时；连续失败 5 次自动停用
 MAX_BACKOFF_MIN = 360
 MAX_FAILS = 5
-SCHEDULE_MODES = ("interval", "daily", "weekly")
+SCHEDULE_MODES = ("interval", "daily", "weekly", "cron")
 WEEK_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
@@ -42,6 +42,99 @@ def backoff_minutes(interval_min: int, streak: int) -> int:
     if streak <= 0:
         return base
     return min(base * (2 ** min(streak - 1, 6)), MAX_BACKOFF_MIN)
+
+
+CRON_FIELDS = (
+    ("minute", 0, 59), ("hour", 0, 23), ("dom", 1, 31), ("month", 1, 12), ("dow", 0, 7),
+)
+
+
+def _cron_vals(part: str, lo: int, hi: int) -> tuple[set[int], bool]:
+    """解析单个字段：`*`、`*/n`、`a`、`a-b`、`a-b/n`、逗号列表；返回 (取值集合, 是否为通配)。"""
+    vals: set[int] = set()
+    wildcard = True
+    for raw in str(part or "").split(","):
+        piece = raw.strip()
+        if not piece:
+            raise ValueError("Cron 表达式有空字段")
+        step = 1
+        if "/" in piece:
+            piece, step_text = piece.split("/", 1)
+            try:
+                step = int(step_text)
+            except ValueError:
+                raise ValueError(f"Cron 的步长要写成数字：{raw}") from None
+            if step <= 0:
+                raise ValueError("Cron 步长必须大于 0")
+        if piece == "*":
+            start, end = lo, hi
+        elif "-" in piece:
+            a, b = piece.split("-", 1)
+            try:
+                start, end = int(a), int(b)
+            except ValueError:
+                raise ValueError(f"Cron 区间要写成 数字-数字：{raw}") from None
+        else:
+            try:
+                start = int(piece)
+            except ValueError:
+                raise ValueError(f"Cron 里有无法识别的内容：{raw}") from None
+            end = start if step == 1 else hi
+        if start < lo or end > hi or start > end:
+            raise ValueError(f"Cron 字段超出范围 {lo}-{hi}：{raw}")
+        if piece != "*":
+            wildcard = False
+        vals.update(range(start, end + 1, step))
+    if not vals:
+        raise ValueError("Cron 字段没有可用取值")
+    return vals, wildcard
+
+
+def parse_cron(expr: str) -> dict:
+    """解析 5 段 Cron（分 时 日 月 周），周 0/7 都算周日。"""
+    parts = str(expr or "").split()
+    if len(parts) != 5:
+        raise ValueError("Cron 要写 5 段，例如 0 3 * * *（每天 03:00）")
+    out: dict = {"expr": " ".join(parts)}
+    for (name, lo, hi), part in zip(CRON_FIELDS, parts):
+        vals, wildcard = _cron_vals(part, lo, hi)
+        out[name] = vals
+        out[name + "_all"] = wildcard
+    if 7 in out["dow"]:
+        out["dow"] = (out["dow"] - {7}) | {0}
+    return out
+
+
+def _cron_day_ok(cron: dict, lt: time.struct_time) -> bool:
+    if lt.tm_mon not in cron["month"]:
+        return False
+    dom_ok = lt.tm_mday in cron["dom"]
+    dow_ok = ((lt.tm_wday + 1) % 7) in cron["dow"]
+    if cron["dom_all"] and cron["dow_all"]:
+        return True
+    if cron["dom_all"]:
+        return dow_ok
+    if cron["dow_all"]:
+        return dom_ok
+    # 标准 Cron：日与周都限定时两者取或
+    return dom_ok or dow_ok
+
+
+def _cron_next(cron: dict, now: float) -> float:
+    lt = time.localtime(now)
+    day = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    hours = sorted(cron["hour"])
+    minutes = sorted(cron["minute"])
+    for _ in range(366 * 5):  # 覆盖闰年，留够余量
+        cur = time.localtime(day)
+        if _cron_day_ok(cron, cur):
+            for hh in hours:
+                for mm in minutes:
+                    ts = time.mktime((cur.tm_year, cur.tm_mon, cur.tm_mday, hh, mm, 0, 0, 0, -1))
+                    if ts > now:
+                        return ts
+        day = time.mktime((cur.tm_year, cur.tm_mon, cur.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+    return 0.0
 
 
 def parse_at_time(raw) -> tuple[int, int]:
@@ -63,6 +156,11 @@ def next_run_time(t: dict, now: float | None = None) -> float:
     """按计划算下一次执行时间。interval 从现在起算，daily/weekly 对齐到点。"""
     now = time.time() if now is None else now
     mode = t.get("schedule_mode") or "interval"
+    if mode == "cron":
+        try:
+            return _cron_next(parse_cron(t.get("cron") or ""), now) or (now + 3600)
+        except ValueError:
+            return now + 3600
     if mode not in SCHEDULE_MODES or mode == "interval":
         return now + max(MIN_INTERVAL, int(t.get("interval_min") or 60)) * 60
     hh, mm = _at_of(t)
@@ -89,6 +187,8 @@ def schedule_text(t: dict) -> str:
     if mode == "weekly":
         hh, mm = _at_of(t)
         return f"每周{WEEK_NAMES[int(t.get('weekday') or 0) % 7][1]} {hh:02d}:{mm:02d}"
+    if mode == "cron":
+        return f"Cron {t.get('cron') or ''}".strip()
     n = int(t.get("interval_min") or 60)
     if n >= 1440 and n % 1440 == 0:
         return f"每 {n // 1440} 天"
@@ -212,6 +312,8 @@ class SyncManager:
             "weekday": int(t.get("weekday") or 0),
             "catch_up": bool(t.get("catch_up", True)),
             "schedule_text": schedule_text(t),
+            "cron": t.get("cron") or "",
+            "scan_progress": t.get("scan_progress") or {},
             "max_per_run": t["max_per_run"],
             "enabled": bool(t["enabled"]),
             "status": status,
@@ -287,6 +389,18 @@ class SyncManager:
             if wd < 0 or wd > 6:
                 raise ValueError("周几只能是 0-6（0=周一，6=周日）")
             out["weekday"] = wd
+        if not partial or "cron" in payload or "schedule_mode" in payload:
+            mode = out.get("schedule_mode") or payload.get("schedule_mode") or "interval"
+            if "cron" in payload or not partial:
+                expr = str(payload.get("cron") or "").strip()
+                if mode == "cron" and not expr:
+                    raise ValueError("Cron 模式下要填表达式，例如 0 3 * * *")
+                if expr:
+                    try:
+                        parse_cron(expr)
+                    except ValueError as exc:
+                        raise ValueError(str(exc)) from None
+                out["cron"] = " ".join(expr.split())
         if not partial or "catch_up" in payload:
             out["catch_up"] = bool(payload.get("catch_up", True))
         if not partial or "max_per_run" in payload:
@@ -343,13 +457,19 @@ class SyncManager:
             clean["folder_id"] = fid
             clean["remote_path"] = remote_path
         t.update(clean)
+        if t.get("schedule_mode") == "cron":
+            # PATCH 可能只改模式不带表达式，这里对合并后的结果再校验一次
+            try:
+                parse_cron(t.get("cron") or "")
+            except ValueError as exc:
+                raise ValueError(str(exc)) from None
         if "enabled" in clean:
             t["next_run"] = time.time() if clean["enabled"] else 0
             if clean["enabled"]:
                 t["fail_streak"] = 0
                 if t.get("last_status") == "error":
                     t["last_error"] = ""
-        if ({"interval_min", "schedule_mode", "at_time", "weekday"} & set(clean)) and t["enabled"]:
+        if ({"interval_min", "schedule_mode", "at_time", "weekday", "cron"} & set(clean)) and t["enabled"]:
             t["next_run"] = next_run_time(t)
         t["updated"] = time.time()
         await self._save()
@@ -433,6 +553,7 @@ class SyncManager:
             t["last_exists"] = counts.get("exists", 0)
             t["last_changed"] = counts.get("changed", 0)
             t["last_scanned"] = counts.get("scanned", 0)
+            t.pop("scan_progress", None)
             await self._save()
 
     async def _scan(self, t: dict) -> dict:
@@ -456,6 +577,7 @@ class SyncManager:
                 counts["truncated"] = True
                 return
             dirs_seen += 1
+            t["scan_progress"] = {"dirs": dirs_seen, "files": counts["scanned"]}
             items = await self.client.list_personal(fid)
             entries_seen += len(items)
             files: list[dict] = []

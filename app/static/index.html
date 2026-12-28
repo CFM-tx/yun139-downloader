@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="64x64" href="/static/icon-64.png">
 <link rel="apple-touch-icon" sizes="256x256" href="/static/icon-256.png">
 <title>移动云下载器 · 139 Cloud Downloader</title>
-<link rel="stylesheet" href="/static/style.css?v=2.3.9">
+<link rel="stylesheet" href="/static/style.css?v=1.0.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <img src="/static/icon-64.png" alt="139 下载器" width="40" height="40">
     </div>
     <div class="brand">
-      <h1>139 下载器<span class="ver" id="verBadge">v2.3.9</span></h1>
+      <h1>139 下载器<span class="ver" id="verBadge">v1.0.0</span></h1>
       <div class="sub">China Mobile Cloud · 自托管下载面板</div>
     </div>
     <div class="spacer"></div>
@@ -71,7 +71,7 @@
             <span class="mi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-4 1.2-4-2-6-3m12 5v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.9 2.8 5.9 3.1 5.9 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.5 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg></span>
             <span class="mi-txt"><b>项目主页</b><small>github.com/CFM-tx/yun139-downloader</small></span>
           </button>
-          <div class="sm-foot"><span>当前版本</span><span id="menuVer">v2.3.9</span></div>
+          <div class="sm-foot"><span>当前版本</span><span id="menuVer">v1.0.0</span></div>
         </div>
       </div>
       <button class="hd-btn" id="accountBtn" type="button">
@@ -239,7 +239,7 @@
   </section>
 </main>
 
-<footer>139 下载器 <span id="footVer">v2.3.9</span> · 单容器单进程 · AGPL-3.0 · <a href="https://github.com/CFM-tx/yun139-downloader" target="_blank" rel="noopener">项目主页</a></footer>
+<footer>139 下载器 <span id="footVer">v1.0.0</span> · 单容器单进程 · AGPL-3.0 · <a href="https://github.com/CFM-tx/yun139-downloader" target="_blank" rel="noopener">项目主页</a></footer>
 
 <div class="modal" id="accountModal">
   <div class="sheet">
@@ -434,6 +434,17 @@
 </div>
 
 
+<div class="modal" id="askModal">
+  <div class="sheet sheet-narrow">
+    <div class="sheet-hd"><h2 id="askTitle">确认</h2></div>
+    <div class="sheet-bd"><p class="ask-text" id="askText"></p></div>
+    <div class="sheet-ft">
+      <button type="button" data-close="askModal">取消</button>
+      <button class="primary" type="button" id="askOk">确定</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="syncModal">
   <div class="sheet sheet-wide">
     <div class="sheet-hd">
@@ -479,7 +490,7 @@
           <button type="button" class="plan-mode active" data-plan="interval">固定间隔</button>
           <button type="button" class="plan-mode" data-plan="daily">每天</button>
           <button type="button" class="plan-mode" data-plan="weekly">每周</button>
-          <button type="button" class="plan-mode" data-plan="cron" disabled title="暂不支持自定义 Cron 表达式">Cron</button>
+          <button type="button" class="plan-mode" data-plan="cron" title="自定义 Cron 表达式">Cron</button>
         </div>
         <div id="syncPlanInterval">
           <label for="syncInterval">检查间隔（分钟）</label>
@@ -506,6 +517,18 @@
               </select>
             </div>
           </div>
+        </div>
+        <div id="syncPlanCron" hidden>
+          <label for="syncCron">Cron 表达式</label>
+          <input type="text" id="syncCron" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
+          <div class="hint">5 段：分 时 日 月 周。可用 <code>*</code>、<code>*/n</code>、<code>a-b</code>、逗号；周 0 或 7 都表示周日。按下载器时区执行。</div>
+          <div class="cron-presets">
+            <button type="button" class="preset" data-cron="0 3 * * *">每天 03:00</button>
+            <button type="button" class="preset" data-cron="0 4 * * 1">每周一 04:00</button>
+            <button type="button" class="preset" data-cron="*/30 * * * *">每 30 分钟</button>
+            <button type="button" class="preset" data-cron="0 */6 * * *">每 6 小时</button>
+          </div>
+          <div class="hint warn-text" id="syncCronErr" hidden></div>
         </div>
         <div class="field compact">
           <label for="syncMax">单次最多新建任务</label>
@@ -663,6 +686,6 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="/static/app.js?v=2.3.9"></script>
+<script src="/static/app.js?v=1.0.0"></script>
 </body>
 </html>
