@@ -54,12 +54,20 @@ async def lifespan(app: FastAPI):
     if msg:
         print(msg, file=sys.stderr, flush=True)
     if not report["ok"]:
-        print(f"[启动] yun139-downloader v{__version__} 自检未通过，进程退出。",
-              file=sys.stderr, flush=True)
-        # 用 os._exit 直接退出：raise SystemExit 会被 Starlette 包成一大段 traceback，
-        # 部署时容易被误判成代码崩溃，真正的权限诊断反而被淹掉
-        sys.stderr.flush()
-        os._exit(2)
+        # v1.0.0 曾在自检不过时 os._exit(2)：属主不一致会导致容器无限重启，
+        # 用户只看到「反复重启」看不到原因。现在降级启动——服务起来，诊断写进日志
+        # 并显示在面板上；人能看见问题才修得了。需要旧行为时设 STRICT_PREFLIGHT=1。
+        fatal = [c for c in report["checks"] if not c["ok"] and c["level"] == preflight.FATAL]
+        reason = "；".join(f'{c.get("name", "")}：{c.get("detail", "")}'.strip("：") for c in fatal) or "请查看「日志与诊断」"
+        print(f"[启动] 自检未通过：{reason}\n"
+              "[启动] 已降级启动（数据目录不可写时设置无法保存）。修正目录属主后重启即可；"
+              "如需保持旧行为，设置 STRICT_PREFLIGHT=1。", file=sys.stderr, flush=True)
+        logs.add("error", "启动自检未通过", f"{reason}（已降级启动）")
+        if (os.environ.get("STRICT_PREFLIGHT") or "").strip() in ("1", "true", "yes"):
+            print(f"[启动] yun139-downloader v{__version__} 自检未通过，进程退出（STRICT_PREFLIGHT=1）。",
+                  file=sys.stderr, flush=True)
+            sys.stderr.flush()
+            os._exit(2)
     if not auth.enabled():
         logs.add("warn", "访问令牌验证未启用",
                  "任何能访问端口的人都能提交下载任务；建议在「设置 → 访问令牌」里启用。")
@@ -173,17 +181,23 @@ async def index():
 
 
 @app.get("/healthz")
-async def healthz():
-    """给 Docker HEALTHCHECK 与反代探活用，区分致命项与告警项。"""
+async def healthz(strict: int = 0):
+    """探活：默认只看进程是否还活着（liveness）。
+
+    v1.0.0 里自检不过就返回 503，容器被标成 unhealthy，平台上看着像「应用崩了」，
+    但实际服务是好的、只是目录权限不对——那属于要修的环境问题，不该让编排层反复判死。
+    需要严格模式时用 /healthz?strict=1，自检不过会返回 503。
+    """
     fatal_ok = all(c["ok"] for c in PREFLIGHT.get("checks", []) if c["level"] == preflight.FATAL)
+    ok = bool(PREFLIGHT.get("ok")) and fatal_ok
     body = {
-        "ok": bool(PREFLIGHT.get("ok")) and fatal_ok,
+        "ok": ok,
         "version": __version__,
         "uid": PREFLIGHT.get("uid", ""),
         "checks": [{"name": c["name"], "ok": c["ok"], "level": c["level"],
                     "detail": c["detail"]} for c in PREFLIGHT.get("checks", [])],
     }
-    return JSONResponse(body, status_code=200 if body["ok"] else 503)
+    return JSONResponse(body, status_code=200 if (ok or not strict) else 503)
 
 
 @app.get("/api/version")

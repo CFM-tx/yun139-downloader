@@ -8,8 +8,10 @@
 | 路径 | 作用 |
 |---|---|
 | `manifest` | 包名、版本、显示名、服务端口、入口 ID |
-| `config/privilege` | 专用应用用户 `docker-yun139-downloader` |
-| `config/resource` | Docker 项目、`downloads` 数据共享、平台配置 API Scope |
+| `config/privilege` | 专用应用用户 `docker-yun139-downloader`，`run-as: root`（仅生命周期脚本需要特权 chown） |
+| `config/resource` | Docker 项目、`downloads` + `downloads2` 数据共享、平台配置 API Scope |
+| `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录 / 第二下载目录」，字段名即注入的环境变量 |
+| `cmd/install_callback` / `upgrade_callback` / `config_callback` | 以 root 把数据目录与下载目录 chown 给 `TRIM_UID:TRIM_GID` |
 | `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket |
 | `app/ui/config` | 桌面 iframe 入口，端口 8500 |
 | `cmd/main` | 启动/停止由应用中心处理，`status` 检查容器 |
@@ -23,7 +25,7 @@
 |---|---|
 | 配置、任务、日志、密钥 | `/var/apps/yun139-downloader/var/data`（`${TRIM_PKGVAR}/data`） |
 | 下载成品 | `/var/apps/yun139-downloader/shares/downloads`（文件管理器可见） |
-| 第二个下载落点 | `/var/apps/yun139-downloader/shares/downloads2`，宿主目录可用环境变量 `YUN139_DL2_HOST` 换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
+| 第二个下载落点 | `/var/apps/yun139-downloader/shares/downloads2`，安装向导或应用设置里的「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
 
 v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
@@ -65,12 +67,24 @@ chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:1.0.0
+ghcr.io/cfm-tx/yun139-downloader:1.0.1
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 
 首次发布后需要在 GitHub 的 Package 设置里把可见性改为 **Public**，否则 fnOS 拉取镜像会失败。
-发新版本时同步修改三处：`app/__init__.py`、`fnos/yun139-downloader/manifest`、workflow 里的版本标签。
+镜像 tag 由 `docker/metadata-action` 按 git tag 生成（`v1.0.1` → `1.0.1`），workflow 不再写死版本号；
+发新版本时同步修改两处：`app/__init__.py` 的 `__version__` 与 `fnos/yun139-downloader/manifest` 的 `version`，
+再同步 `fnos/yun139-downloader/app/docker/docker-compose.yaml` 里的 image tag。
+
+## 权限与目录属主（v1.0.1 起）
+
+飞牛按 `config/privilege` 的 `username` 创建包用户，uid/gid 因机器而异（实测 `960:955`），
+所以 **compose 里不要写死 `PUID`/`PGID`**：留空时容器入口会读 `/data` 的属主并自动降权到该身份。
+`run-as: root` 只让 `cmd/*` 生命周期脚本拿到 chown 权限，服务本身仍在容器内以非 root 运行。
+
+`data-share` 里声明的 `downloads`、`downloads2` 由平台自动创建并授 ACL；如果下载目录指到数据卷
+（`/vol2/...` 这类平台不代建的路径），`install_callback` 会 `mkdir -p` 并按 `TRIM_UID:TRIM_GID` chown，
+失败只告警、不阻断安装 —— 容器下次启动会按 `/data` 属主降权，面板里仍可改目录。
 
 ## 正式签名与上架
 

@@ -11,6 +11,9 @@
     "shares": [
       {
         "name": "downloads"
+      },
+      {
+        "name": "downloads2"
       }
     ]
   },

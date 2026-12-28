@@ -1,5 +1,67 @@
 #!/bin/bash
 
-### This script is called after the user installs the application.
+### 安装完成后执行（fnOS 以 root 调用，见 config/privilege 的 run-as=root）
+### 目的：把数据目录与两个下载落点交给应用用户，避免容器降权后写不进去。
+### 飞牛按 config/privilege 的 username 创建包用户（实测 uid/gid 960:955，
+### 每台机器可能不同），所以一律用 TRIM_UID / TRIM_GID，不写死数字。
 
+set -u
+
+APP_UID="${TRIM_UID:-}"
+APP_GID="${TRIM_GID:-}"
+LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+say() {
+    echo "[yun139] $*" >>"$LOG" 2>/dev/null
+    echo "[yun139] $*"
+}
+
+fix_owner() {
+    p="$1"
+    label="$2"
+    [ -n "$p" ] || return 0
+    if [ ! -e "$p" ]; then
+        case "$p" in
+            /vol*)
+                mkdir -p "$p" 2>/dev/null
+                ;;
+            *)
+                say "$label 不存在，跳过：$p（该目录应由平台按 data-share 创建）"
+                return 0
+                ;;
+        esac
+    fi
+    if [ ! -e "$p" ]; then
+        say "$label 创建失败，请先在文件管理里建好目录并确认父目录可写：$p"
+        return 0
+    fi
+    if [ -z "$APP_UID" ] || [ -z "$APP_GID" ]; then
+        say "缺少 TRIM_UID/TRIM_GID，跳过 $label 属主修正：$p"
+        return 0
+    fi
+    if chown -R "$APP_UID:$APP_GID" "$p" 2>/dev/null; then
+        say "$label 属主已设为 $APP_UID:$APP_GID：$p"
+    else
+        say "$label 属主修正失败（不影响启动，容器会按 /data 属主自动降权）：$p"
+    fi
+}
+
+# 运行时数据目录（配置、密钥、日志都在里面，保持平台给的 700 即可）
+fix_owner "${TRIM_PKGVAR:-}/data" "数据目录"
+
+# data-share 声明的共享目录：downloads、downloads2
+if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+    old_ifs="$IFS"
+    IFS=':'
+    for share in $TRIM_DATA_SHARE_PATHS; do
+        fix_owner "$share" "共享目录"
+    done
+    IFS="$old_ifs"
+fi
+
+# 向导里指定的下载目录（可能指向数据卷）
+fix_owner "${wizard_download_dir:-}" "主下载目录"
+fix_owner "${wizard_download_dir2:-}" "第二下载目录"
+
+say "安装后处理完成。启动异常时看「应用中心 → 139 下载器 → 日志」或面板「日志与诊断」。"
 exit 0

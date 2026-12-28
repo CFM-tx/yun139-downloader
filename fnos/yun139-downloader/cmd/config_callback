@@ -1,5 +1,32 @@
 #!/bin/bash
 
-### This script is called after the user change environment variables in application setting page.
+### 应用设置里改过环境变量后执行（fnOS 以 root 调用）
+### 常见的改动是下载目录；改完要把新目录交给应用用户，否则容器写不进去。
 
+set -u
+APP_UID="${TRIM_UID:-}"
+APP_GID="${TRIM_GID:-}"
+LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+say() { echo "[yun139] $*" >>"$LOG" 2>/dev/null; echo "[yun139] $*"; }
+
+for p in "${wizard_download_dir:-}" "${wizard_download_dir2:-}"; do
+    [ -n "$p" ] || continue
+    if [ ! -e "$p" ]; then
+        case "$p" in
+            /vol*) mkdir -p "$p" 2>/dev/null ;;
+        esac
+    fi
+    if [ ! -e "$p" ]; then
+        say "目录不存在，请先在文件管理里建好：$p"
+        continue
+    fi
+    if [ -n "$APP_UID" ] && [ -n "$APP_GID" ] && chown -R "$APP_UID:$APP_GID" "$p" 2>/dev/null; then
+        say "属主已设为 $APP_UID:$APP_GID：$p"
+    else
+        say "属主修正失败，容器会按 /data 属主自动降权：$p"
+    fi
+done
+
+say "配置已更新，容器会按新参数重建。"
 exit 0

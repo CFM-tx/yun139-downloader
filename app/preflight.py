@@ -226,6 +226,7 @@ def format_report(report: dict) -> str:
     body = "\n".join(_suggest(c) for c in bad)
     tail = ""
     if not report["ok"]:
-        tail = ("\n提示：数据目录不可写时进程会退出，避免凭据在内存里跑但配置无法落盘。\n"
-                "     下载目录不可写时进程继续启动，可在面板「设置」里改成可写目录。\n")
+        tail = ("\n提示：自检不过时进程仍会启动（v1.0.1 起），诊断写入日志并在面板展示；\n"
+                "     但数据目录不可写时配置无法保存，请按上面的命令修正属主后重启。\n"
+                "     如需恢复「自检不过就退出」，设置环境变量 STRICT_PREFLIGHT=1。\n")
     return head + body + tail

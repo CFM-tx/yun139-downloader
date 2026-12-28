@@ -1,26 +1,31 @@
 services:
   yun139-downloader:
-    image: ghcr.io/cfm-tx/yun139-downloader:1.0.0
+    # 版本号要和 manifest 的 version 一致；升级时两处一起改
+    image: ghcr.io/cfm-tx/yun139-downloader:1.0.1
     container_name: yun139-downloader
     restart: unless-stopped
     ports:
-      - "${TRIM_SERVICE_PORT}:8500"
+      - "${TRIM_SERVICE_PORT:-8500}:8500"
     environment:
       DATA_DIR: /data
-      DOWNLOAD_ROOT: /downloads
+      DOWNLOAD_ROOT: "${DOWNLOAD_ROOT:-/downloads}"
       FORWARDED_ALLOW_IPS: "*"
-      TZ: ${TRIM_SYS_TIMEZONE}
+      TZ: ${TRIM_SYS_TIMEZONE:-Asia/Shanghai}
       FNOS_APP_NAME: yun139-downloader
       NAS_TYPE: fnos
-      TRIM_API_TOKEN: ${TRIM_API_TOKEN}
+      TRIM_API_TOKEN: ${TRIM_API_TOKEN:-}
       PANEL_FRAME_ANCESTORS: "'self' http://192.168.1.200:* https://nas.fnos88.xyz https://*.fnos88.xyz"
-      PUID: "1000"
-      PGID: "1001"
+      # 不写死 PUID/PGID：飞牛的包用户 uid/gid 因机器而异（实测 960:955），
+      # 写死 1000/1001 会让 /data（700，属主 960）不可写 → 启动自检 fatal、无限重启。
+      # 留空时入口按 /data 的属主自动降权；需要固定身份时在向导或 .env 里给值。
+      PUID: "${PUID:-}"
+      PGID: "${PGID:-}"
     volumes:
       - "${TRIM_PKGVAR}/data:/data"
-      - "/var/apps/yun139-downloader/shares/downloads:/downloads"
-      # 第二个下载落点：想把文件放到别的存储空间时，把宿主目录填进 YUN139_DL2_HOST，
-      # 面板「下载设置 → 下载目录」会自动列出 /downloads2，直接选即可。
-      # 例：/vol3/1000/Downloads/yun139
-      - "${YUN139_DL2_HOST:-/var/apps/yun139-downloader/shares/downloads2}:/downloads2"
+      # 主下载目录：默认用 data-share 里的 downloads（平台建目录并授 ACL），
+      # 安装向导可改成数据卷路径，例如 /vol2/1000/Downloads/139
+      - "${wizard_download_dir:-/var/apps/yun139-downloader/shares/downloads}:/downloads"
+      # 第二下载落点：同样是 data-share 声明过的目录，向导可改；
+      # 面板「下载设置 → 下载目录」会把 /downloads2 一起列出
+      - "${wizard_download_dir2:-/var/apps/yun139-downloader/shares/downloads2}:/downloads2"
       - "/var/run/trim_open_gateway_apiscope.socket:/var/run/trim_open_gateway_apiscope.socket:ro"
