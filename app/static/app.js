@@ -6,7 +6,7 @@ const S = {
   stack: [{id: 'root', name: '我的云盘'}],
   filter: '', history: [], peak: 0, account: null, mode: 'authorization',
   lastAccount: null, version: null, lastStatus: {}, logTimer: null, logDebounce: null,
-  syncs: [], editingSync: null, prefs: readUiPrefs(),
+  syncs: [], editingSync: null, prefs: readUiPrefs(), mounts: [],
 };
 
 function readUiPrefs() {
@@ -170,6 +170,56 @@ async function loadConfig() {
   if (warn && S.cfg.access_token_enabled === false && !sessionStorage.getItem('warnDismissed')) warn.hidden = false;
   $('destPath').textContent = S.cfg.download_root || '/downloads';
   $('tokenPath').textContent = S.cfg.access_token_path || '/data/access_token_settings.json';
+  try { await loadMounts(); } catch (e) { /* 挂载点读不到不影响其它设置展示 */ }
+}
+
+// 容器内真实可选的目录：用户最容易把宿主路径（/vol3/...）填进来，先摆出可选项
+async function loadMounts() {
+  const sel = $('cfgDownloadSel');
+  if (!sel) return;
+  try {
+    const data = await api('/mounts');
+    S.mounts = data.mounts || [];
+  } catch (e) { S.mounts = []; }
+  const current = ($('cfgDownload').value || '').trim();
+  sel.innerHTML = '';
+  S.mounts.forEach(m => {
+    const o = document.createElement('option');
+    o.value = m.path;
+    const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
+    o.textContent = `${m.path}（${m.writable ? '可写' : '只读'}${size}）`;
+    if (!m.writable) o.disabled = true;
+    sel.appendChild(o);
+  });
+  const custom = document.createElement('option');
+  custom.value = '__custom__';
+  custom.textContent = S.mounts.length ? '自定义路径…' : '（没读到挂载点，手动填写）';
+  sel.appendChild(custom);
+  const hit = S.mounts.find(m => m.path === current);
+  sel.value = hit ? hit.path : '__custom__';
+  renderDownloadHint();
+}
+
+function renderDownloadHint() {
+  const hint = $('cfgDownloadHint');
+  if (!hint) return;
+  const value = ($('cfgDownload').value || '').trim();
+  const writable = S.mounts.filter(m => m.writable);
+  hint.classList.remove('warn-text');
+  if (S.mounts.length) {
+    const list = S.mounts.map(m => `${m.path}（${m.writable ? '空间 ' + (m.free_gb ?? '?') + 'GB' : '只读'}）`);
+    hint.textContent = `容器内已挂载：${list.join('、')}。宿主路径不会自动出现，要先在 compose 里挂载。`;
+  } else {
+    hint.textContent = '容器内路径，需要和 compose 的挂载对应；没挂载的路径填进来会保存失败。';
+  }
+  if (value && S.mounts.length && !S.mounts.some(m => m.path === value)) {
+    const under = writable.some(m => value.startsWith(m.path.replace(/\/$/, '') + '/'));
+    hint.textContent = under
+      ? `「${value}」是已挂载目录的子目录，确保它已存在且可写即可保存。`
+      : `「${value}」不是挂载点本身：宿主路径不会自动出现在容器里，保存会失败。可选：`
+        + (writable.map(m => m.path).join('、') || '（当前没有可写挂载）');
+    if (!under) hint.classList.add('warn-text');
+  }
 }
 
 async function loadVersion() {
@@ -433,6 +483,16 @@ async function saveSettings() {
   };
   if (payload.notify_browser && 'Notification' in window && Notification.permission === 'default') {
     try { await Notification.requestPermission(); } catch (e) { /* 忽略 */ }
+  }
+  // 值不在挂载点、也不是挂载点下的子目录，就等于往容器里一个不存在的路写：后端一定 400
+  if (S.mounts.length) {
+    const root = payload.download_root;
+    const isMount = S.mounts.some(m => m.path === root);
+    const underMount = S.mounts.some(m => root.startsWith(m.path.replace(/\/$/, '') + '/'));
+    if (!isMount && !underMount) {
+      renderDownloadHint();
+      toast(`「${root}」不是容器里的挂载点，也不是其子目录，保存会失败；下拉里选一个已挂载目录`, true);
+    }
   }
   try {
     await api('/config', {method: 'POST', body: JSON.stringify(payload)});
@@ -1162,6 +1222,15 @@ async function dropShare(i) {
 }
 
 // ---------------- wiring ----------------
+if ($('cfgDownloadSel')) {
+  $('cfgDownloadSel').addEventListener('change', () => {
+    const v = $('cfgDownloadSel').value;
+    if (v && v !== '__custom__') $('cfgDownload').value = v;
+    renderDownloadHint();
+    if (v === '__custom__') $('cfgDownload').focus();
+  });
+}
+if ($('cfgDownload')) $('cfgDownload').addEventListener('input', renderDownloadHint);
 document.addEventListener('click', e => {
   if (!e.target.closest('.menu-wrap')) closeSettingsMenu();
   if (e.target.classList.contains('modal')) {

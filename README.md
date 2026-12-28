@@ -1,6 +1,6 @@
 # yun139-downloader · 移动云下载器（单进程直连版，飞牛 fnOS 可用）
 
-`v2.3.8` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
+`v2.3.9` · AGPL-3.0 · 单容器单进程 · 无第三方网盘后台
 
 [![tests](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml/badge.svg)](https://github.com/CFM-tx/yun139-downloader/actions/workflows/test.yml)
 
@@ -127,7 +127,7 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 
 识别不到时如实显示「通用 Linux」，不猜。识别结果也写进启动日志与诊断包 `runtime.json`；`/api/version` 返回 `nas.id/name/version/label/container`。
 
-## 支持作者与赞赏码（v2.3.8）
+## 支持作者与赞赏码（v2.3.6 起）
 
 设置 → 关于项目 → 支持作者，是「微信 / 支付宝」双标签的赞赏码弹窗，微信或支付宝收款码由部署方自己提供：
 
@@ -161,6 +161,21 @@ docker compose pull && docker compose up -d
 
 要点：容器建议以 `user: "1000:1001"` 或 `PUID/PGID` 运行，下载目录要对该 UID 可写。
 v2.2.0 起面板按「网盘文件 / 下载任务 / 同步任务 / 网速详情 / 分享链接」五个视图组织，设置里可改下载策略与访问令牌，顶栏「日志」可查运行事件与导出诊断包。
+
+### 下载目录怎么选（v2.3.9）
+
+面板里的下载目录是**容器内路径**，宿主盘必须先在 compose 里挂进来：
+
+```yaml
+    volumes:
+      - ./data:/data
+      - /vol1/1000/下载:/downloads          # 第一个落点
+      - /vol3/1000/Downloads/yun139:/downloads2   # 第二个落点（可选）
+```
+
+挂好之后「设置 → 下载设置 → 下载目录」是个下拉框，`/downloads`、`/downloads2` 会带剩余空间列出来，选一下就行。
+直接填宿主路径（例如 `/vol3/1000/Downloads/yun139`）会得到「容器内不存在该路径 + 当前可写挂载点」的提示，
+不会再报容易误解的 `Permission denied`。
 
 v1.0.3 起启动会做自检：数据目录不可写直接打印中文诊断并以退出码 2 退出；下载目录不可写则继续启动，
 在面板里换目录即可，同时 `/healthz` 会带上逐项检查结果。

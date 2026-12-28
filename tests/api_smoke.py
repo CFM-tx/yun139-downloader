@@ -92,6 +92,24 @@ with TestClient(app) as c:
     assert cfg["sync_local_dir"] == "139同步"
     print("[OK] GET /api/config（下载 / 同步默认字段）")
 
+    r = c.get("/api/mounts")
+    assert r.status_code == 200, r.text
+    mounts = r.json()
+    assert isinstance(mounts["mounts"], list), mounts
+    assert all({"path", "writable", "free_gb"} <= set(x) for x in mounts["mounts"]), mounts
+    print("[OK] GET /api/mounts 可列挂载点，数量:", len(mounts["mounts"]))
+
+    # 宿主路径在容器内不存在 → 必须报「不存在」，不能再伪装成权限问题
+    r = c.post("/api/config", json={"download_root": "/vol3/1000/Downloads/yun139"})
+    assert r.status_code == 400, r.text
+    assert "不存在该路径" in r.json()["detail"], r.json()
+    r = c.post("/api/config", json={"download_root": "downloads"})
+    assert r.status_code == 400 and "绝对路径" in r.json()["detail"], r.text
+    # 失败不能污染内存里的配置（以前 c = cfg() 直接改，400 之后 download_root 就脏了）
+    kept = c.get("/api/config").json()["download_root"]
+    assert kept == os.environ["DOWNLOAD_ROOT"], kept
+    print("[OK] /api/config 拒绝宿主路径（文案为不存在）与相对路径，失败不污染配置")
+
     r = c.post("/api/config", json={"sync_interval_min": 45, "sync_max_per_run": 12,
                                     "sync_local_dir": "../同步/测试"})
     assert r.json().get("ok") is True, r.text

@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import time
 import zipfile
 from contextlib import asynccontextmanager
@@ -272,9 +273,19 @@ async def get_config():
     return c
 
 
+@app.get("/api/mounts")
+async def api_mounts():
+    """容器内真实可选的目录，供面板下拉——避免把宿主路径填进容器。"""
+    return {"mounts": preflight.list_mounts(),
+            "uid": f"{os.getuid()}:{os.getgid()}",
+            "note": "只列出容器内已挂载的目录；宿主路径（如 /vol3/...）要先在 compose 里挂载"}
+
+
 @app.post("/api/config")
 async def set_config(payload: dict = Body(...)):  # noqa: B008
-    c = cfg()
+    # 先改副本再统一写回：直接在 cfg() 上改会让「校验失败」的非法值留在内存里，
+    # 影响正在跑的下载器（真实踩过：一次 400 之后 download_root 变成下载不进去的路径）。
+    c = dict(cfg())
     if payload.get("download_root"):
         c["download_root"] = str(payload["download_root"]).strip()
     for key, cap in (("max_tasks", 8), ("threads", 32)):
@@ -316,17 +327,44 @@ async def set_config(payload: dict = Body(...)):  # noqa: B008
         c["notify_browser"] = bool(payload["notify_browser"])
     if "auto_start" in payload:
         c["auto_start"] = bool(payload["auto_start"])
-    # 先确认新目录真的可写再落盘，防止把不可写路径写进 config.json，重启即告警
+    # 先确认新目录真的可写再落盘，防止把不可写路径写进 config.json，重启即告警。
+    # 注意：这里绝不隐式 mkdir——容器里没挂载的宿主路径（如 /vol3/...）不存在，
+    # mkdir 只会得到 EACCES，把「没挂载」误报成「没权限」。
     root = Path(c["download_root"])
+    if not root.is_absolute():
+        raise HTTPException(400, f"下载目录要填容器内的绝对路径，例如 /downloads，当前是 {root}")
+    if not root.exists():
+        writable = "、".join(m["path"] for m in preflight.list_mounts() if m["writable"])
+        raise HTTPException(
+            400,
+            f"容器内不存在该路径：{root}。当前可写挂载点：{writable or '（无）'}。"
+            "宿主路径（如 /vol3/...）不会自动出现在容器里，要先把目录挂进来再选；"
+            "挂载点下的子目录也可以，但需要先建好",
+        )
+    if not root.is_dir():
+        raise HTTPException(400, f"{root} 不是目录")
     try:
-        root.mkdir(parents=True, exist_ok=True)
-        probe = root / ".write-test"
-        probe.write_text("", "utf-8")
-        probe.unlink()
+        fd, probe_path = tempfile.mkstemp(prefix=".write-test-", dir=str(root))
+        os.close(fd)
+        os.unlink(probe_path)
+    except PermissionError:
+        raise HTTPException(
+            400,
+            f"无权写入 {root}（属主 {preflight.owner_of(root)}，当前进程 "
+            f"uid={os.getuid()} gid={os.getgid()}）。改 compose 的 PUID/PGID，"
+            "或在宿主上把目录 chown 给这个 uid 再重试",
+        )
     except OSError as e:
-        raise HTTPException(400, f"下载目录不可写：{e.strerror or e}（可检查属主或换一个目录）")
+        raise HTTPException(
+            400,
+            f"目录存在但写入失败：{e.strerror or e}（属主 {preflight.owner_of(root)}）",
+        )
     cfgmod.save(c)
-    dl().cfg = c
+    # 就地写回原 dict：SyncManager / Downloader 都持有这个对象，整体替换会让它们看不到新值
+    live = cfg()
+    live.clear()
+    live.update(c)
+    dl().cfg = live
     logs.add("info", "设置已更新",
              f"目录 {c['download_root']}，并发 {c['max_tasks']}，线程 {c['threads']}，"
              f"同名 {c['name_conflict']}，预留 {c['reserve_gb']}GB，"

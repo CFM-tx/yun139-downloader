@@ -338,6 +338,11 @@ footer a{color:#98a2b3}
 .set-grid .field{margin-bottom:0}
 select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--text);outline:none}
 select:focus{border-color:#9db8ff;box-shadow:0 0 0 3px rgba(47,107,255,.12)}
+.set-section select{margin-bottom:8px}
+.hint{font-size:11px;color:var(--muted-2);line-height:1.5}
+.set-section .hint{margin-top:6px}
+.hint.warn-text{color:#b45309;font-weight:600}
+html[data-theme="dark"] .hint.warn-text{color:#f0b25e}
 .check-field{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
 .check-field input{width:auto;margin:3px 0 0}
 .check-field label{margin:0;font-size:12.5px;font-weight:600}

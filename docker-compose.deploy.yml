@@ -29,6 +29,8 @@ services:
       - ./puller-data:/data
       # 改成你的下载目录，注意属主
       - ./downloads:/downloads
+      # 第二个落点（可选）：想让文件下到别的盘就取消注释，面板下拉会自动出现 /downloads2
+      # - /mnt/disk2/yun139:/downloads2
     logging:
       driver: json-file
       options:

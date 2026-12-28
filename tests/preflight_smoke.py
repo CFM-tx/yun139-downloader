@@ -32,7 +32,9 @@ def main() -> int:
     down = tmp / "downloads"
     app_root = tmp / "approot"
 
-    # 1. 正常目录应通过
+    # 1. 正常目录应通过（目录已存在，自检不再隐式创建）
+    data.mkdir(parents=True)
+    down.mkdir(parents=True)
     report = preflight.run(data, down, Path(__file__).resolve().parents[1])
     check("正常目录自检通过", report["ok"] is True, str(report["checks"]))
     check("自检不回传敏感字段", all(set(c) >= {"name", "ok", "detail"} for c in report["checks"]))
@@ -42,7 +44,13 @@ def main() -> int:
     blocker.write_text("x", "utf-8")
     bad = preflight.probe_writable(blocker, "数据目录")
     check("路径被文件占用时判定失败", bad["ok"] is False, bad)
-    check("失败原因含中文说明", "无法创建" in bad["detail"] or "不可" in bad["detail"], bad["detail"])
+    check("失败原因含中文说明",
+          any(k in bad["detail"] for k in ("不是目录", "无法创建", "不可")), bad["detail"])
+
+    # 2b. 目录根本不存在（容器没挂载宿主路径）→ 必须明说「不存在」，不能报成权限问题
+    ghost = preflight.probe_writable(tmp / "vol3-not-mounted", "下载目录")
+    check("未挂载路径判为不存在", ghost["ok"] is False and "不存在" in ghost["detail"], ghost["detail"])
+    check("未挂载路径不再隐式创建目录", not (tmp / "vol3-not-mounted").exists())
 
     # 3. 源码缺失 → 失败
     app_root.mkdir()

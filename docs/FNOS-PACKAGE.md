@@ -23,7 +23,12 @@
 |---|---|
 | 配置、任务、日志、密钥 | `/var/apps/yun139-downloader/var/data`（`${TRIM_PKGVAR}/data`） |
 | 下载成品 | `/var/apps/yun139-downloader/shares/downloads`（文件管理器可见） |
+| 第二个下载落点 | `/var/apps/yun139-downloader/shares/downloads2`，宿主目录可用环境变量 `YUN139_DL2_HOST` 换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
+
+v2.3.9 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
+`/downloads`、`/downloads2` 直接选即可；填宿主路径会被明确拒绝（「容器内不存在该路径」），
+不再出现误导性的 `Permission denied`。
 
 `downloads` 共享目录里文件名冲突、删除等仍由面板控制；卸载应用时是否保留该共享目录，
 按 fnOS 应用中心的卸载提示处理。
@@ -60,7 +65,7 @@ chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:2.3.8
+ghcr.io/cfm-tx/yun139-downloader:2.3.9
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 
@@ -94,5 +99,6 @@ fnpack build
 
 - 应用包依赖 GHCR 镜像；镜像未公开或目标架构未构建时，安装后容器起不来。
 - 端口入口直接暴露 8500，公网访问仍需反代 + HTTPS，并在面板启用访问令牌。
-- 应用包没有做文件选择器；下载目录固定为 `downloads` 共享，面板里改目录只应对该共享内的路径生效。
+- 应用包没有做文件选择器；能选的下载目录就是 compose 里挂进来的 `/downloads`、`/downloads2`，
+  想把成品放到别的存储空间，改 `YUN139_DL2_HOST` 指向那个盘的目录，再重装/重启应用。
 - 未签名包只用于本地测试，正式分发必须用当前开发者证书签名。

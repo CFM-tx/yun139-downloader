@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -50,23 +52,101 @@ def _perm(path: Path) -> str:
     return f"{user}:{group} ({st.st_uid}:{gid}, {oct(st.st_mode & 0o777)})"
 
 
+def owner_of(path: Path) -> str:
+    """目录属主的可读描述，供接口报错时直接贴给用户。"""
+    return _perm(path)
+
+
+def _unescape_mountinfo(value: str) -> str:
+    """mountinfo 把空格等字符写成 \\040 这种八进制转义。"""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
+
+
+def list_mounts() -> list[dict]:
+    """列出容器里真正被挂进来的目录，并标出可写与剩余空间。
+
+    用户最容易踩的坑：把宿主路径（例如 /vol3/...）填进面板。容器里没有这条
+    路径，必须先挂载；这里把「实际能选的目录」直接摆给前端，省一轮试错。
+    """
+    try:
+        text = Path("/proc/self/mountinfo").read_text("utf-8", "replace")
+    except OSError:
+        text = ""
+    skip = ("/proc", "/sys", "/dev", "/run", "/etc/hostname", "/etc/hosts",
+            "/etc/resolv.conf", "/var/run/trim_open_gateway_apiscope.socket")
+    # 系统目录本身对「存文件」没有意义，全树跳过；用户自挂的数据盘通常不在这些下面
+    system_roots = ("/", "/bin", "/boot", "/etc", "/lib", "/lib64", "/opt", "/root",
+                    "/sbin", "/usr", "/var", "/runtime", "/sandboxdata")
+    items: list[dict] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if len(parts) < 6:
+            continue
+        path = _unescape_mountinfo(parts[4])
+        if path in seen or not path.startswith("/"):
+            continue
+        if any(path == s or path.startswith(s + "/") for s in skip):
+            continue
+        if any(path == r or (r != "/" and path.startswith(r + "/")) for r in system_roots):
+            continue
+        # 用 os.stat 而不是 Path.is_dir：mountinfo 里可能有当前 uid 连 stat 都不许的路径
+        # （例如别的应用的私有目录），Path 会抛 PermissionError 把整个接口打挂。
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        seen.add(path)
+        item = {"path": path, "writable": False, "free_gb": None}
+        try:
+            item["free_gb"] = round(shutil.disk_usage(path).free / (1024 ** 3), 1)
+        except OSError:
+            pass
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".probe-", dir=path)
+            os.close(fd)
+            os.unlink(tmp)
+            item["writable"] = True
+        except OSError:
+            item["writable"] = False
+        items.append(item)
+    # /data 是应用自己的数据卷，放最前；其余按路径长度+字典序，/downloads、/downloads2 相邻
+    items.sort(key=lambda x: (x["path"] != "/data", len(x["path"]), x["path"]))
+    return items
+
+
 def probe_writable(path: Path, label: str, level: str = FATAL) -> dict:
-    """建目录 + 写探针文件 + 删除，验证真实的写权限（不只看 mode 位）。"""
+    """写探针文件 + 删除，验证真实的写权限（不只看 mode 位）。
+
+    故意不创建目录：容器里没挂载的路径（典型是宿主 /vol3/...）必须报「不存在」。
+    以前的 mkdir(parents=True) 会在 / 下硬建目录，非 root 直接 EACCES，把
+    「没挂载」误报成「没权限」，把排查方向带偏。
+    """
     item = {"name": label, "path": str(path), "level": level, "ok": False,
             "detail": "", "owner": ""}
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        item["detail"] = f"目录无法创建或不可进入：{e.strerror or e}"
+    if not path.exists():
+        item["detail"] = "路径不存在（容器内没有这个目录，宿主路径要先在 compose 里挂载）"
         item["owner"] = _perm(path.parent) if path.parent.exists() else ""
+        return item
+    if not path.is_dir():
+        item["detail"] = "不是目录"
+        item["owner"] = _perm(path)
         return item
     item["owner"] = _perm(path)
     try:
         fd, tmp = tempfile.mkstemp(prefix=".preflight-", dir=str(path))
         os.close(fd)
         os.unlink(tmp)
+    except FileNotFoundError:
+        item["detail"] = "路径不存在（多半没挂载进容器）"
+        return item
+    except PermissionError:
+        item["detail"] = f"无权访问（属主 {item['owner']}，{_whoami()}）"
+        return item
     except OSError as e:
-        item["detail"] = f"目录不可写：{e.strerror or e}"
+        item["detail"] = f"目录不可写：{e.strerror or e}（属主 {item['owner']}）"
         return item
     item["ok"] = True
     item["detail"] = "可读写"
