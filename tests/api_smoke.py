@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -124,6 +125,19 @@ with TestClient(app) as c:
     assert any(i["name"] == "movie.bin" for i in items), items
     print("[OK] 浏览个人云根目录，", len(items), "项")
 
+    # 分页：默认 limit=500 全量返回，带 total/has_more；offset 可翻页
+    j0 = c.get("/api/browse?id=root").json()
+    assert j0["total"] == len(items) and j0["offset"] == 0 and j0["has_more"] is False, j0
+    j1 = c.get("/api/browse?id=root&offset=0&limit=1").json()
+    assert len(j1["items"]) == 1 and j1["total"] == len(items), j1
+    assert j1["has_more"] is (len(items) > 1), j1
+    if len(items) > 1:
+        j2 = c.get("/api/browse?id=root&offset=1&limit=1").json()
+        assert j2["items"][0]["name"] == items[1]["name"], (j1, j2)
+    j3 = c.get(f"/api/browse?id=root&offset={len(items)}&limit=500").json()
+    assert j3["items"] == [] and j3["has_more"] is False, j3
+    print("[OK] 浏览分页 offset/limit/total/has_more")
+
     r = c.post("/api/tasks", json={"files": [
         {"file_id": "f1", "name": "movie.bin", "size": src.stat().st_size}],
         "dest_dir": "/tmp/should-not-be-used"})
@@ -189,6 +203,21 @@ with TestClient(app) as c:
     assert logs["items"] and logs["total"] >= 1
     assert any("下载完成" in x["title"] for x in logs["items"])
     print("[OK] 日志接口，累计", logs["total"], "条")
+
+    log_file = Path(os.environ["DATA_DIR"], "app.log")
+    assert log_file.exists() and oct(log_file.stat().st_mode & 0o777) == "0o600"
+    rows = [json.loads(x) for x in log_file.read_text("utf-8").splitlines() if x.strip()]
+    assert rows and any("下载完成" in x["title"] for x in rows), rows[-3:]
+    print("[OK] 日志落盘 app.log（600），", len(rows), "行")
+
+    # 重启（新进程）后从 app.log 尾部恢复内存日志，不再是「重启即清零」
+    code = ("import sys;sys.path.insert(0,%r);from app import logs;"
+            "logs.init(%r);print(len(logs.snapshot()['items']))"
+            % (str(ROOT), str(log_file)))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert int(out.stdout.strip()) >= 5, out.stdout
+    print("[OK] 新进程启动后从 app.log 恢复", out.stdout.strip(), "条日志")
 
     r = c.get("/api/diagnostics.zip")
     assert r.status_code == 200 and r.content[:2] == b"PK", r.status_code

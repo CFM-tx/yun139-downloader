@@ -43,6 +43,8 @@ PWD_RE = re.compile(r"[?&#](?:pwd|password|passwd)=([A-Za-z0-9]{1,16})")
 async def lifespan(app: FastAPI):
     cfg = cfgmod.load()
     cfg["_data_dir"] = str(cfgmod.DATA_DIR)
+    # 日志落盘：重启后仍能在「日志与诊断」里回看最近事件
+    logs.init(cfgmod.DATA_DIR / "app.log")
     # 先自检目录与权限：非 root 运行 + 卷属主不对是最常见的部署故障
     report = preflight.run(cfgmod.DATA_DIR, Path(cfg["download_root"]), APP_ROOT)
     PREFLIGHT.clear()
@@ -98,9 +100,20 @@ PUBLIC_API = {"/api/version"}
 async def guard(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api") and path not in PUBLIC_API and auth.enabled():
+        ip = request.client.host if request.client else ""
+        wait = auth.client_cooldown(ip)
+        if wait:
+            return JSONResponse(
+                {"detail": f"访问令牌错误次数过多，请 {wait} 秒后再试"},
+                status_code=429, headers={"Retry-After": str(wait)})
         key = request.headers.get("x-panel-key") or request.cookies.get("panel_key") or ""
         if not auth.verify(key):
+            if auth.note_failure(ip):
+                logs.add("warn", "访问令牌错误次数过多",
+                         f"来源 {ip}，暂停 {auth.COOLDOWN_SEC} 秒。如果这不是你在操作，"
+                         "请检查面板是否直接暴露在公网。")
             return JSONResponse({"detail": "访问令牌错误"}, status_code=401)
+        auth.note_success(ip)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -465,8 +478,23 @@ async def account():
 
 
 # ---------- 浏览 ----------
+BROWSE_DEFAULT_LIMIT = 500
+BROWSE_MAX_LIMIT = 2000
+
+
+def _page(rows: list[dict], offset: int, limit: int) -> dict:
+    """分页切片：大目录不再一次性塞给前端，返回 total/has_more 供「加载更多」。"""
+    total = len(rows)
+    off = max(0, int(offset or 0))
+    lim = max(1, min(int(limit or BROWSE_DEFAULT_LIMIT), BROWSE_MAX_LIMIT))
+    page = rows[off:off + lim]
+    return {"items": page, "total": total, "offset": off, "limit": lim,
+            "has_more": off + len(page) < total}
+
+
 @app.get("/api/browse")
-async def browse(id: str = "", link: str = "", password: str = ""):
+async def browse(id: str = "", link: str = "", password: str = "",
+                 offset: int = 0, limit: int = BROWSE_DEFAULT_LIMIT):
     client = state["client"]
     try:
         # id 优先：分享子目录只带 id（s:<base64>），同时带 link 时不能被 link 分支抢走
@@ -474,19 +502,21 @@ async def browse(id: str = "", link: str = "", password: str = ""):
             info = client.decode_id(id)
             if info.get("kind") == "share":
                 items = await client.list_share(info["link"], info.get("pass", ""), info.get("co", "root"))
-                return {"id": id, "items": _share_items(items, info["link"], info.get("pass", ""))}
+                rows = _share_items(items, info["link"], info.get("pass", ""))
+                return {"id": id, **_page(rows, offset, limit)}
             items = await client.list_personal(id)
             items.sort(key=lambda x: (not x["is_dir"], x["name"] or ""))
-            return {"id": id, "items": items}
+            return {"id": id, **_page(items, offset, limit)}
         if link:
             # 允许直接粘完整分享链接：list_share 只认 linkID，不解析会 502
             link = parse_share_link(link) or link
             root = enc_share(link, password, "root")
             items = await client.list_share(link, password, "root")
-            return {"id": root, "items": _share_items(items, link, password)}
+            rows = _share_items(items, link, password)
+            return {"id": root, **_page(rows, offset, limit)}
         items = await client.list_personal("root")
         items.sort(key=lambda x: (not x["is_dir"], x["name"] or ""))
-        return {"id": "root", "items": items}
+        return {"id": "root", **_page(items, offset, limit)}
     except Yun139Error as e:
         raise HTTPException(502, str(e))
 

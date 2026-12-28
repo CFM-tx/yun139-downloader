@@ -439,21 +439,51 @@ async function refreshStatus() {
 }
 
 // ---------------- browse ----------------
-async function browse(id) {
+// 目录分页：单页 500 条，超大目录点「加载更多」继续拉，避免一表几万行直接卡死
+const BROWSE_PAGE = 500;
+
+function setItems(r) {
+  S.cur = r.id;
+  S.items = r.items || [];
+  S.offset = S.items.length;
+  S.total = (r.total != null) ? r.total : S.items.length;
+  S.hasMore = !!r.has_more;
+}
+
+async function browse(id, append) {
   const tbody = $('fileBody');
-  tbody.innerHTML = '<tr><td colspan="4" class="empty">读取中…</td></tr>';
+  append = !!append;
+  if (!append) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">读取中…</td></tr>';
+    S.items = []; S.offset = 0; S.hasMore = false; S.total = 0;
+  } else {
+    const more = $('moreFilesBtn');
+    if (more) { more.disabled = true; more.textContent = '加载中…'; }
+  }
   try {
-    const r = await api('/browse?id=' + encodeURIComponent(id || 'root'));
-    S.cur = r.id;
-    S.items = r.items || [];
-    S.filter = '';
-    $('searchInput').value = '';
+    const q = '/browse?id=' + encodeURIComponent(id || 'root') +
+      '&offset=' + (append ? S.items.length : 0) + '&limit=' + BROWSE_PAGE;
+    const r = await api(q);
+    if (append) {
+      S.items = S.items.concat(r.items || []);
+      S.cur = r.id;
+      S.offset = S.items.length;
+      S.total = (r.total != null) ? r.total : S.items.length;
+      S.hasMore = !!r.has_more;
+    } else {
+      setItems(r);
+      S.filter = '';
+      $('searchInput').value = '';
+    }
     renderCrumb();
     renderFiles();
   } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty">' + esc(e.message) + '</td></tr>';
+    if (append) toast(e.message, true);
+    else tbody.innerHTML = '<tr><td colspan="4" class="empty">' + esc(e.message) + '</td></tr>';
   }
 }
+
+function browseMore() { return browse(S.cur, true); }
 
 function renderCrumb() {
   const el = $('crumb');
@@ -497,6 +527,11 @@ function renderFiles() {
       '<td class="cell-muted">' + fmtTime(it.modified) + '</td>' +
       '<td><div class="row-actions">' + act + '</div></td></tr>';
   }).join('');
+  if (S.hasMore) {
+    tbody.innerHTML += '<tr><td colspan="4" class="empty more-row">' +
+      '<button class="sm ghost" id="moreFilesBtn" data-more-files="1">加载更多（已显示 ' +
+      S.items.length + ' / 共 ' + S.total + ' 项）</button></td></tr>';
+  }
 }
 
 function enterDir(i) {
@@ -661,7 +696,7 @@ function renderSyncs() {
       </div>
       <div class="task-path">${ICON.dl}<span>${esc(row.remote_path)} → 本地 ${esc(row.local_dir)}</span></div>
       <div class="sync-meta"><span>每 ${row.interval_min} 分钟</span><span class="sp">·</span><span>单次最多 ${row.max_per_run} 个</span><span class="sp">·</span><span>${next}</span></div>
-      <div class="sync-meta">${last}</div>
+      <div class="sync-meta">${last}${row.fail_streak ? ` · 连续失败 ${row.fail_streak} 次` : ''}</div>
       ${err}
       <div class="task-acts">
         <button class="sm ghost" data-sync-run="${id}" ${running ? 'disabled' : ''}>${running ? '同步中…' : '立即同步'}</button>
@@ -932,8 +967,7 @@ async function addShare() {
   const password = $('sharePwd').value.trim();
   try {
     const r = await api('/share', {method: 'POST', body: JSON.stringify({link, password})});
-    S.cur = r.id;
-    S.items = r.items || [];
+    setItems(r);
     S.stack = [{id: 'root', name: '我的云盘'}, {id: r.id, name: '分享'}];
     S.filter = ''; $('searchInput').value = '';
     renderCrumb(); renderFiles();
@@ -961,7 +995,7 @@ async function loadShares() {
 async function openShare(i) {
   try {
     const r = await api('/shares/' + i + '/open', {method: 'POST'});
-    S.cur = r.id; S.items = r.items || [];
+    setItems(r);
     S.stack = [{id: 'root', name: '我的云盘'}, {id: r.id, name: '分享'}];
     S.filter = ''; $('searchInput').value = '';
     renderCrumb(); renderFiles(); switchTab('browse');
@@ -1024,6 +1058,7 @@ document.addEventListener('click', e => {
   if (t.dataset.syncToggle) { syncOp(t.dataset.syncToggle, 'toggle'); return; }
   if (t.dataset.syncDrop) { syncOp(t.dataset.syncDrop, 'drop'); return; }
   if (t.id === 'openShareBtn') { addShare(); return; }
+  if (t.dataset.moreFiles) { browseMore(); return; }
   if (t.dataset.enter != null) { enterDir(t.dataset.enter); return; }
   if (t.dataset.dl != null) { downloadFile(t.dataset.dl); return; }
   if (t.dataset.crumb != null) { gotoCrumb(t.dataset.crumb); return; }
@@ -1077,8 +1112,13 @@ document.addEventListener('keydown', e => {
   }, 20000);
   setInterval(() => {
     if (document.hidden) return;
-    loadTasks();
+    // 任务列表只在「下载任务 / 速度」页高频刷新；停在文件、同步、分享页时降频，
+    // 避免 NAS 上长时间挂着一个页面就每 2.5 秒打一次任务接口
+    if (S.tab === 'tasks' || S.tab === 'speed') loadTasks();
   }, 2500);
+  setInterval(() => {
+    if (!document.hidden && S.tab !== 'tasks' && S.tab !== 'speed') loadTasks();
+  }, 15000);
   setInterval(() => {
     if (document.hidden || S.tab !== 'speed') return;
     pushHistory();

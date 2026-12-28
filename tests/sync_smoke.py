@@ -159,4 +159,68 @@ with TestClient(app) as c:
     assert c.delete(f"/api/syncs/{sid}").status_code == 404
     print("[OK] 删除同步任务")
 
+    # ---------- 失败退避与自动停用 ----------
+    import app.main as main_mod  # noqa: E402
+    import app.sync_tasks as st  # noqa: E402
+
+    assert st.backoff_minutes(60, 0) == 60
+    assert st.backoff_minutes(60, 1) == 60
+    assert st.backoff_minutes(60, 2) == 120
+    assert st.backoff_minutes(60, 3) == 240
+    assert st.backoff_minutes(60, 10) == st.MAX_BACKOFF_MIN
+    assert st.backoff_minutes(5, 20) == 320  # 5×2^6，未到封顶
+    print("[OK] 退避公式：按 2 的幂放大，封顶", st.MAX_BACKOFF_MIN, "分钟")
+
+    r = c.post("/api/syncs", json={"name": "退避测试", "remote_path": "/sub",
+                                   "local_dir": "退避", "interval_min": 5, "enabled": True})
+    assert r.status_code == 200, r.text
+    sid2 = r.json()["id"]
+    good = main_mod.state["client"]
+
+    class Boom:
+        async def list_personal(self, fid):
+            raise y.Yun139Error("授权已过期")
+
+    main_mod.state["client"] = Boom()
+    c.post(f"/api/syncs/{sid2}/run")
+    row = wait_sync(c, sid2)
+    assert row["status"] == "error" and row["fail_streak"] == 1, row
+    delta = row["next_run"] - time.time()
+    assert 240 < delta <= 301, delta
+    print("[OK] 单次失败：fail_streak=1，按原间隔 5 分钟重试")
+
+    for i in range(2, st.MAX_FAILS + 1):
+        c.post(f"/api/syncs/{sid2}/run")
+        row = wait_sync(c, sid2)
+        assert row["fail_streak"] == i, row
+    assert row["status"] == "disabled" and row["enabled"] is False, row
+    assert row["next_run"] == 0 and "已自动停用" in row["last_error"], row
+    print("[OK] 连续失败", st.MAX_FAILS, "次自动停用，错误信息说明原因")
+
+    r = c.patch(f"/api/syncs/{sid2}", json={"enabled": True, "interval_min": 10080})
+    assert r.status_code == 200, r.text
+    assert r.json()["enabled"] is True and r.json()["fail_streak"] == 0, r.text
+    assert r.json()["last_error"] == "", r.text
+    print("[OK] 重新启用清空失败计数与错误信息")
+
+    # ---------- 扫描量上限 ----------
+    main_mod.state["client"] = good
+    r = c.post("/api/syncs", json={"name": "截断测试", "remote_path": "/",
+                                   "local_dir": "截断", "interval_min": 10080, "enabled": True})
+    sid3 = r.json()["id"]
+    old_dirs = st.MAX_SCAN_DIRS
+    st.MAX_SCAN_DIRS = 1
+    try:
+        c.post(f"/api/syncs/{sid3}/run")
+        row = wait_sync(c, sid3)
+    finally:
+        st.MAX_SCAN_DIRS = old_dirs
+    assert row["status"] == "ok", row
+    rows = c.get("/api/logs?limit=80").json()["items"]
+    assert any("扫描已截断" in x["title"] for x in rows), rows[-3:]
+    print("[OK] 目录数超上限时截断遍历并写一条告警日志")
+
+    assert c.delete(f"/api/syncs/{sid2}").status_code == 200
+    assert c.delete(f"/api/syncs/{sid3}").status_code == 200
+
 print("\n同步任务测试全部通过，临时目录：", tmp)

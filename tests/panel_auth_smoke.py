@@ -92,4 +92,22 @@ assert out.returncode == 0, out.stderr
 assert out.stdout.strip() == "True True settings", out.stdout
 print("[OK] 重启（新进程、无环境变量）后令牌文件仍生效")
 
+# 失败限速：同来源连续错 5 次后 60 秒冷却（429），期间连正确令牌也先挡住
+import app.auth as authmod  # noqa: E402
+
+with TestClient(app) as c:
+    authmod._fails.clear()
+    for i in range(1, 5):
+        assert c.get("/api/config", headers=hdr("wrong-%d" % i)).status_code == 401
+    assert c.get("/api/config", headers=hdr("wrong-5")).status_code == 401
+    r = c.get("/api/config", headers=hdr("third-token-789"))
+    assert r.status_code == 429, r.text
+    assert r.headers.get("Retry-After"), r.headers
+    assert "秒后再试" in r.json()["detail"], r.text
+    print("[OK] 连续错 5 次进入", authmod.COOLDOWN_SEC, "秒冷却，正确令牌也返回 429")
+
+    authmod._fails.clear()  # 冷却记录只保存在内存，这里模拟等待结束
+    assert c.get("/api/config", headers=hdr("third-token-789")).status_code == 200
+    print("[OK] 冷却结束后正确令牌恢复访问")
+
 print("\n访问令牌测试全部通过")

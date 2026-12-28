@@ -17,6 +17,8 @@ import json
 import os
 import secrets
 import sys
+import threading
+import time
 from pathlib import Path
 
 from . import config as cfgmod
@@ -147,6 +149,76 @@ def verify(provided: str) -> bool:
         return hmac.compare_digest(provided, _state["plain"])
     # 启用了验证却没有任何令牌，属于坏配置：宁可锁死，也不放行
     return False
+
+
+# ---------- 令牌失败限速 ----------
+# 只做「同一来源连续失败」的短冷却：公网爆破时不必让每次猜测都拿到一次哈希计算，
+# 也不至于把密码输错一次的正常用户长期挡在外面。
+MAX_FAILS = 5
+COOLDOWN_SEC = 60
+_MAX_TRACKED = 2000
+
+_rate_lock = threading.Lock()
+_fails: dict[str, dict] = {}
+
+
+def _now() -> float:
+    return time.time()
+
+
+def client_cooldown(ip: str) -> int:
+    """返回该来源剩余冷却秒数；0 表示未封禁，同时顺手清掉过期记录。"""
+    ip = str(ip or "")
+    if not ip:
+        return 0
+    now = _now()
+    with _rate_lock:
+        rec = _fails.get(ip)
+        if not rec:
+            return 0
+        until = float(rec.get("until") or 0)
+        if not until:
+            # 还在累计失败次数，尚未进入冷却
+            return 0
+        if until <= now:
+            _fails.pop(ip, None)
+            return 0
+        return max(1, int(until - now + 0.999))
+
+
+def note_failure(ip: str) -> bool:
+    """记一次失败；返回 True 表示本次已触发冷却（调用方可以写一条告警日志）。"""
+    ip = str(ip or "")
+    if not ip:
+        return False
+    now = _now()
+    with _rate_lock:
+        if len(_fails) > _MAX_TRACKED:
+            # 上限保护：清掉已过期的，仍然过多就整体丢弃，避免被伪造来源撑爆内存
+            stale = [k for k, v in _fails.items() if float(v.get("until") or 0) <= now]
+            for k in stale:
+                _fails.pop(k, None)
+            if len(_fails) > _MAX_TRACKED:
+                _fails.clear()
+        rec = _fails.setdefault(ip, {"count": 0, "until": 0})
+        rec["count"] = int(rec.get("count") or 0) + 1
+        if rec["count"] >= MAX_FAILS:
+            rec["count"] = 0
+            rec["until"] = now + COOLDOWN_SEC
+            rec["last"] = now
+            return True
+        return False
+
+
+def note_success(ip: str) -> None:
+    ip = str(ip or "")
+    if not ip:
+        return
+    with _rate_lock:
+        rec = _fails.get(ip)
+        if rec and float(rec.get("until") or 0) > _now():
+            return  # 冷却中，不因为一次成功就提前放行
+        _fails.pop(ip, None)
 
 
 def _hash_token(token: str) -> dict:

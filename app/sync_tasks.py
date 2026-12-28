@@ -24,6 +24,21 @@ MIN_INTERVAL = 5
 MAX_INTERVAL = 10080
 MIN_FILES = 1
 MAX_FILES = 500
+# 单轮扫描上限：目录数、列出的条目数。防止几万文件的目录每轮全量列举拖慢服务，
+# 触及上限时本轮停止遍历并在日志里提示，下一轮从根继续（新增文件只增不减，会逐步补齐）。
+MAX_SCAN_DIRS = 500
+MAX_SCAN_ENTRIES = 20000
+# 连续失败退避：interval × 2^(streak-1)，上限 6 小时；连续失败 5 次自动停用
+MAX_BACKOFF_MIN = 360
+MAX_FAILS = 5
+
+
+def backoff_minutes(interval_min: int, streak: int) -> int:
+    """失败后的下次等待时间（分钟）。streak<=0 表示正常间隔。"""
+    base = max(MIN_INTERVAL, int(interval_min or MIN_INTERVAL))
+    if streak <= 0:
+        return base
+    return min(base * (2 ** min(streak - 1, 6)), MAX_BACKOFF_MIN)
 
 
 def normalize_local_dir(raw: str) -> str:
@@ -136,6 +151,7 @@ class SyncManager:
             "last_run": t.get("last_run") or 0,
             "last_status": t.get("last_status") or "idle",
             "last_error": t.get("last_error") or "",
+            "fail_streak": int(t.get("fail_streak") or 0),
             "last_new": t.get("last_new") or 0,
             "last_exists": t.get("last_exists") or 0,
             "last_changed": t.get("last_changed") or 0,
@@ -221,6 +237,7 @@ class SyncManager:
             "last_changed": 0,
             "last_scanned": 0,
             "next_run": now if clean["enabled"] else 0,
+            "fail_streak": 0,
         }
         self.tasks[t["id"]] = t
         await self._save()
@@ -238,6 +255,10 @@ class SyncManager:
         t.update(clean)
         if "enabled" in clean:
             t["next_run"] = time.time() if clean["enabled"] else 0
+            if clean["enabled"]:
+                t["fail_streak"] = 0
+                if t.get("last_status") == "error":
+                    t["last_error"] = ""
         if "interval_min" in clean and clean["enabled"]:
             t["next_run"] = time.time() + clean["interval_min"] * 60
         t["updated"] = time.time()
@@ -271,29 +292,57 @@ class SyncManager:
         if not t:
             return
         logs.add("info", "开始同步", f"{t['name']}：{t['remote_path']}")
+        interval = int(t["interval_min"])
+        counts: dict = {}
+        outcome = "ok"
         try:
             counts = await self._scan(t)
             t["last_status"] = "ok"
             t["last_error"] = ""
+            t["fail_streak"] = 0
             logs.add("success", "同步完成",
-                     f"{t['name']}：扫描 {counts['scanned']} 个文件，新建 {counts['new']} 个下载任务，"
-                     f"已存在 {counts['exists']} 个，大小不一致 {counts['changed']} 个")
+                     f"{t['name']}：扫描 {counts.get('scanned', 0)} 个文件，"
+                     f"新建 {counts.get('new', 0)} 个下载任务，"
+                     f"已存在 {counts.get('exists', 0)} 个，"
+                     f"大小不一致 {counts.get('changed', 0)} 个")
+            if counts.get("truncated"):
+                logs.add("warn", "同步扫描已截断",
+                         f"{t['name']}：本次最多遍历 {MAX_SCAN_DIRS} 个目录 / 列 {MAX_SCAN_ENTRIES} 条，"
+                         "目录很大时请调小「单次新建上限」或用更细的子目录建任务，"
+                         "剩余部分下一轮继续。")
         except asyncio.CancelledError:
             t["last_status"] = "idle"
             t["last_error"] = "已取消"
-            await self._save()
+            outcome = "cancelled"
             raise
         except Exception as e:  # noqa: BLE001
+            outcome = "error"
             t["last_status"] = "error"
             t["last_error"] = str(e)
-            logs.add("error", "同步失败", f"{t['name']}：{e}")
+            streak = int(t.get("fail_streak") or 0) + 1
+            t["fail_streak"] = streak
+            if streak >= MAX_FAILS:
+                # 认证过期或接口长期异常时不要无限重试刷日志，直接停用等人工处理
+                t["enabled"] = False
+                t["next_run"] = 0
+                t["last_error"] = f"{e}（连续失败 {streak} 次，已自动停用）"
+                logs.add("error", "同步任务已自动停用",
+                         f"{t['name']}：连续失败 {streak} 次，最后一次错误：{e}。"
+                         "排除问题后重新启用即可，失败计数会清零。")
+            else:
+                delay = backoff_minutes(interval, streak)
+                t["next_run"] = time.time() + delay * 60
+                logs.add("error", "同步失败",
+                         f"{t['name']}：{e}（第 {streak} 次连续失败，{delay} 分钟后重试）")
         finally:
-            t["last_run"] = time.time()
-            t["next_run"] = time.time() + int(t["interval_min"]) * 60
-            t["last_new"] = locals().get("counts", {}).get("new", 0)
-            t["last_exists"] = locals().get("counts", {}).get("exists", 0)
-            t["last_changed"] = locals().get("counts", {}).get("changed", 0)
-            t["last_scanned"] = locals().get("counts", {}).get("scanned", 0)
+            now = time.time()
+            t["last_run"] = now
+            if outcome == "ok":
+                t["next_run"] = now + interval * 60
+            t["last_new"] = counts.get("new", 0)
+            t["last_exists"] = counts.get("exists", 0)
+            t["last_changed"] = counts.get("changed", 0)
+            t["last_scanned"] = counts.get("scanned", 0)
             await self._save()
 
     async def _scan(self, t: dict) -> dict:
@@ -302,16 +351,23 @@ class SyncManager:
             root.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise Yun139Error(f"本地目录不可写：{root}（{e.strerror or e}）") from e
-        counts = {"scanned": 0, "new": 0, "exists": 0, "changed": 0}
+        counts = {"scanned": 0, "new": 0, "exists": 0, "changed": 0, "truncated": False}
         limit = int(t.get("max_per_run") or 50)
         batches: list[tuple[Path, list[dict]]] = []
         planned = 0
+        dirs_seen = 0
+        entries_seen = 0
 
         async def walk(fid: str, dest: Path, depth: int):
-            nonlocal planned
-            if depth > MAX_DEPTH or planned >= limit:
+            nonlocal planned, dirs_seen, entries_seen
+            if depth > MAX_DEPTH or planned >= limit or counts["truncated"]:
                 return
+            if dirs_seen >= MAX_SCAN_DIRS or entries_seen >= MAX_SCAN_ENTRIES:
+                counts["truncated"] = True
+                return
+            dirs_seen += 1
             items = await self.client.list_personal(fid)
+            entries_seen += len(items)
             files: list[dict] = []
             for it in items:
                 name = safe_name(it.get("name") or "")
