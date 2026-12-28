@@ -298,7 +298,9 @@ footer a{color:#98a2b3}
   main{padding:0 12px;margin-top:16px}
   .tabs{padding:3px;border-radius:11px;width:100%;overflow-x:auto;scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
-  .tab{padding:8px 12px;font-size:12.5px;flex:0 0 auto}
+  .tab{padding:8px 10px;font-size:12px;flex:0 0 auto;white-space:nowrap}
+  /* 窄屏 5 个 tab 仍放不下时，右侧做渐隐提示可横滑 */
+  .tabs{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent)}
   table{table-layout:fixed}
   colgroup{display:none}
   th,td{padding:11px 8px}
@@ -663,7 +665,7 @@ html[data-theme="dark"] .up-warn { background: rgba(240, 160, 30, .16); color: #
 .dir-crumb button{border:0;background:none;padding:3px 8px;border-radius:7px;cursor:pointer;color:#5a6473;font:inherit}
 .dir-crumb button.cur{background:#eef3ff;color:#2f6bff;font-weight:600}
 .dir-crumb span{color:#9aa4b5}
-.dir-list{border:1px solid #e7eaf1;border-radius:12px;max-height:318px;overflow:auto;background:#fff}
+.dir-list{border:1px solid #e7eaf1;border-radius:12px;max-height:341px;overflow:auto;background:#fff}
 .dir-list .empty{padding:22px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.7}
 .dir-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:1px solid #f0f2f7}
 .dir-row:last-child{border-bottom:0}
@@ -757,6 +759,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}
 input#syncCron{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#fff;color:var(--text)}
 html[data-theme="dark"] .cron-presets .preset{background:#151a22;border-color:#242b36;color:#c3cad6}
 html[data-theme="dark"] input#syncCron{background:#151a22;border-color:#242b36;color:#e6e8ee}
+#syncDirHint{margin-top:8px}
 .dir-more{display:flex;justify-content:center;padding:8px}
 .dir-more button{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:12px;color:#475467;cursor:pointer}
 html[data-theme="dark"] .dir-more button{background:#151a22;border-color:#242b36;color:#c3cad6}
