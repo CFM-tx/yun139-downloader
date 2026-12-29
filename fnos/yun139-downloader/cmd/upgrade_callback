@@ -1,65 +1,10 @@
 #!/bin/bash
 
-### 升级完成后执行（fnOS 以 root 调用，见 config/privilege 的 run-as=root）
-### 目的：把数据目录与两个下载落点交给应用用户，避免容器降权后写不进去。
-### 飞牛按 config/privilege 的 username 创建包用户（实测 uid/gid 960:955，
-### 每台机器可能不同），所以一律用 TRIM_UID / TRIM_GID，不写死数字。
+### 升级完成后执行。以包用户运行。
+### 共享目录与数据目录都不需要重新授权：ACL 由平台在建共享目录时授好，
+### 数据卷 /data 的属主是包用户，容器入口按属主自动降权。
 
 set -u
-
-APP_UID="${TRIM_UID:-}"
-APP_GID="${TRIM_GID:-}"
-LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
-
-say() {
-    echo "[yun139] $*" >>"$LOG" 2>/dev/null
-    echo "[yun139] $*"
-}
-
-
-# 运行时数据目录（配置、密钥、日志都在里面）是应用私有的，递归改属主没有副作用
-if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "$TRIM_PKGVAR/data" ] && [ -n "$APP_UID" ] && [ -n "$APP_GID" ]; then
-    if chown -R "$APP_UID:$APP_GID" "$TRIM_PKGVAR/data" 2>/dev/null; then
-        say "数据目录属主已设为 $APP_UID:$APP_GID：$TRIM_PKGVAR/data"
-    else
-        say "数据目录属主修正失败（不影响启动，容器会按 /data 属主自动降权）"
-    fi
-fi
-
-# 目录授权：不递归、不改原属主，优先 fnOS 的 trimacl（见 grant_acl.sh 里的说明）
 CMD_DIR="${0%/*}"
-[ "$CMD_DIR" = "$0" ] && CMD_DIR="."   # 只给文件名时按当前目录算，不依赖 dirname
-if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/grant_acl.sh" ]; then
-    # shellcheck source=/dev/null
-    . "$CMD_DIR/grant_acl.sh"
-else
-    say "缺少 grant_acl.sh，跳过目录授权"
-fi
-
-# data-share 声明的共享目录：downloads、downloads2
-if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
-    old_ifs="$IFS"
-    IFS=':'
-    for share in $TRIM_DATA_SHARE_PATHS; do
-        grant_dir "$share" "共享目录" "$APP_UID" "$APP_GID"
-    done
-    IFS="$old_ifs"
-fi
-
-# 向导里指定的下载目录（可能指向数据卷）
-grant_dir "${wizard_download_dir:-}" "主下载目录" "$APP_UID" "$APP_GID"
-grant_dir "${wizard_download_dir2:-}" "第二下载目录" "$APP_UID" "$APP_GID"
-
-# 授权目录 → compose override，然后拉起容器
-# 本包自己管容器（config/resource 已不再声明 docker-project），平台不会替我们 up
-if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/storage.sh" ]; then
-    bash "$CMD_DIR/storage.sh" || say "授权目录处理异常，继续用现有挂载启动。"
-fi
-if [ -n "${CMD_DIR:-}" ] && [ -f "$CMD_DIR/main" ]; then
-    if ! bash "$CMD_DIR/main" start; then
-        say "容器启动失败：可在应用中心点「启动」重试，或查看面板「日志与诊断」。"
-    fi
-fi
-
-say "升级后处理完成。启动异常时看「应用中心 → 139 下载器 → 日志」或面板「日志与诊断」。"
-exit 0
+[ "$CMD_DIR" = "$0" ] && CMD_DIR="."
+exec bash "$CMD_DIR/install_callback"

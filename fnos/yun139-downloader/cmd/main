@@ -1,133 +1,37 @@
 #!/bin/bash
 
-### 容器生命周期入口（应用中心「启动 / 停止」，以及安装/升级/改设置后拉起容器）。
-### 为什么自己管容器：应用设置里的「可访问文件」授权目录，平台只告知路径
-### （TRIM_DATA_ACCESSIBLE_PATHS），不会给 docker 加挂载。要让它生效，必须在
-### 启动时用 cmd/storage.sh 生成 compose override 再 up，所以不能再交给
-### config/resource 的 docker-project 托管。
+### 容器生命周期入口。
+### 容器由飞牛 fnOS 按 config/resource 的 docker-project 托管：启动、停止、端口检查
+### 都由平台完成，这里不需要（也不应该）自己 docker compose up/down。
+### status 用应用自己的健康检查端点判断，不依赖 docker 命令权限——应用以包用户
+### 运行，读不到 docker.sock，用 docker inspect 会永远报「未运行」。
 
 set -u
 
-CONTAINER_NAME="yun139-downloader"
-APPDEST="${TRIM_APPDEST:-/var/apps/yun139-downloader}"
-PKGETC="${TRIM_PKGETC:-}"
-PKGVAR="${TRIM_PKGVAR:-}"
+PORT="${TRIM_SERVICE_PORT:-8500}"
 LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
 
-say() {
-    echo "[yun139] $*" >>"$LOG" 2>/dev/null
-    echo "[yun139] $*"
-}
-
-# 只补写非空值，并保留文件里已有的键（升级时不清空用户配置）
-put_env() {
-    key="$1"
-    val="$2"
-    [ -n "$val" ] || return 0
-    [ -f "$ENVF" ] || : >"$ENVF" 2>/dev/null || true
-    if grep -q "^${key}=" "$ENVF" 2>/dev/null; then
-        awk -v k="$key" -v v="$val" 'BEGIN{FS="="} $1==k{print k"="v; next} {print}' "$ENVF" >"$ENVF.tmp" 2>/dev/null \
-            && mv "$ENVF.tmp" "$ENVF" 2>/dev/null
-    else
-        printf '%s=%s\n' "$key" "$val" >>"$ENVF" 2>/dev/null || true
+is_ready() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS -m 3 "http://127.0.0.1:${PORT}/api/version" >/dev/null 2>&1 && return 0
     fi
-}
-
-# 应用目录有两种布局：APPDEST 下直接有 docker/，或 target/ 下
-BASE=""
-for cand in "$APPDEST/docker/docker-compose.yaml" "$APPDEST/target/docker/docker-compose.yaml"; do
-    if [ -f "$cand" ]; then
-        BASE="$cand"
-        break
-    fi
-done
-STORAGE=""
-for cand in "$APPDEST/cmd/storage.sh" "$APPDEST/target/cmd/storage.sh"; do
-    if [ -f "$cand" ]; then
-        STORAGE="$cand"
-        break
-    fi
-done
-
-OVR="$PKGETC/compose.override.yaml"
-ENVF="$PKGETC/env"
-
-compose_cmd() {
-    args=()
-    if docker compose version >/dev/null 2>&1; then
-        args=(docker compose)
-    elif command -v docker-compose >/dev/null 2>&1; then
-        args=(docker-compose)
-    else
-        say "找不到 docker compose，无法管理容器。"
-        return 1
-    fi
-    args+=(-p "$CONTAINER_NAME" -f "$BASE")
-    [ -f "$OVR" ] && args+=(-f "$OVR")
-    [ -f "$ENVF" ] && args+=(--env-file "$ENVF")
-    "${args[@]}" "$@"
-}
-
-is_running() {
-    [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)" = "true" ]
-}
-
-do_start() {
-    if [ -z "$BASE" ]; then
-        say "找不到 docker-compose.yaml（$APPDEST），无法启动容器。"
-        return 1
-    fi
-    if [ -n "$PKGETC" ]; then
-        mkdir -p "$PKGETC" 2>/dev/null || true
-        touch "$ENVF" 2>/dev/null || true
-        put_env PUID "${TRIM_UID:-}"
-        put_env PGID "${TRIM_GID:-}"
-        put_env TRIM_SERVICE_PORT "${TRIM_SERVICE_PORT:-8500}"
-        put_env TRIM_SYS_TIMEZONE "${TRIM_SYS_TIMEZONE:-Asia/Shanghai}"
-        put_env TRIM_API_TOKEN "${TRIM_API_TOKEN:-}"
-        put_env TRIM_DATA_SHARE_PATHS "${TRIM_DATA_SHARE_PATHS:-}"
-        put_env wizard_download_dir "${wizard_download_dir:-}"
-        put_env wizard_download_dir2 "${wizard_download_dir2:-}"
-    fi
-
-    # 授权目录 → compose override；失败不阻断（没有授权目录时就是空列表）
-    if [ -n "$STORAGE" ]; then
-        bash "$STORAGE" || say "storage.sh 执行异常，继续用现有 override 启动。"
-    fi
-
-    # 旧版本由应用中心的 docker-project 托管，项目名可能不同；同名容器会让
-    # compose 直接报名字冲突起不来，这里先摘掉再按新方式重建。
-    if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
-        proj=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$CONTAINER_NAME" 2>/dev/null || true)
-        if [ -n "$proj" ] && [ "$proj" != "$CONTAINER_NAME" ]; then
-            say "容器由旧项目 $proj 管理，先移除再重建。"
-            docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-        fi
-    fi
-
-    # 同版本号也会更新镜像（这一版容器内代码有改动），拉不到就用本地已有的
-    compose_cmd pull --ignore-pull-failures >/dev/null 2>&1 || true
-    compose_cmd up -d --force-recreate || return 1
-    say "容器已按最新挂载启动。"
+    # 没有 curl 时退回 bash 自带端口探测（只看端口是否在听）
+    (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") >/dev/null 2>&1 && return 0
+    return 1
 }
 
 case "${1:-}" in
-  start)
-    do_start || exit 1
-    ;;
-  stop)
-    if [ -n "$BASE" ]; then
-        compose_cmd down || true
-    fi
+  start|stop)
+    exit 0
     ;;
   status)
-    if is_running; then
-      exit 0
+    if is_ready; then
+        exit 0
     fi
     exit 3
     ;;
   *)
-    say "Unknown command: $1"
+    echo "[yun139] Unknown command: $1" >>"$LOG" 2>/dev/null
     exit 1
     ;;
 esac

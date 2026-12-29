@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隐私政策 · 139 下载器</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; padding: 24px 20px 48px; font: 15px/1.75 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 760px; margin-inline: auto; }
+h1 { font-size: 20px; margin: 0 0 6px; }
+h2 { font-size: 16px; margin: 26px 0 8px; }
+p, li { color: #333; }
+.muted { color: #777; font-size: 13px; }
+code { background: rgba(127,127,127,.16); padding: 1px 4px; border-radius: 4px; }
+@media (prefers-color-scheme: dark) { p, li { color: #d8d8d8; } .muted { color: #9a9a9a; } }
+</style>
+</head>
+<body>
+<h1>139 下载器 隐私政策</h1>
+<p class="muted">版本 1.1.0 · 更新日期 2026-12-29 · 适用形态：飞牛 fnOS 应用包（本机容器内运行）</p>
+
+<p>139 下载器是一个在本机容器内运行的工具型应用，用于把用户自己的移动云盘（中国移动「139 云盘」）文件下载到本机磁盘。它不提供账号体系、不做用户画像、不接入广告或统计 SDK。</p>
+
+<h2>一、应用处理哪些信息</h2>
+<ul>
+  <li><b>移动云盘授权串（Authorization）</b>：由用户自行粘贴，仅保存在本机应用数据目录 <code>/data</code> 下的配置文件中，用于以用户身份调用移动云盘接口（列目录、取下载地址）。不上传到任何第三方服务器。</li>
+  <li><b>手机号（账号标识）</b>：从授权串或云盘接口返回中解析得到，仅用于在面板上显示当前登录的是哪个账号。</li>
+  <li><b>下载任务与同步任务记录</b>：文件名、大小、进度、错误信息、时间，保存在本机 <code>/data</code>，用于任务队列、断点续传与日志展示。</li>
+  <li><b>面板访问令牌</b>：用户设置的口令，仅以加盐哈希（PBKDF2-HMAC-SHA256）形式保存在 <code>/data</code>。</li>
+  <li><b>访问日志</b>：记录接口被拒绝、令牌错误等安全事件，保存在本机内存与日志文件，用户可随时清空。</li>
+</ul>
+
+<h2>二、信息的用途与去向</h2>
+<ul>
+  <li>上述信息<b>只用于本机下载功能的实现</b>：鉴权、列目录、下载、断点续传、任务管理、问题排查。</li>
+  <li>除移动云盘官方接口与本机磁盘外，应用<b>不会把信息发送到其他服务器</b>；仓库中的「检查更新」只读取 GitHub 上的公开版本标签，不携带任何用户数据。</li>
+  <li>应用<b>不含</b>统计上报、崩溃上报、设备指纹、剪贴板读取、通讯录或位置权限。</li>
+</ul>
+
+<h2>三、存储位置与保留期限</h2>
+<ul>
+  <li>全部数据保存在本机应用数据目录，随应用卸载或用户手动删除而消失；应用不保留云端副本。</li>
+  <li>下载文件保存在用户指定的本机目录，由用户自行管理。</li>
+  <li>日志默认保留最近 500 条，超出后自动滚动；用户可一键清空。</li>
+</ul>
+
+<h2>四、用户的权利与操作方式</h2>
+<ul>
+  <li><b>查看与更正</b>：面板「账号管理」可查看当前账号，重新粘贴授权串即可更换。</li>
+  <li><b>删除</b>：面板「设置 → 访问令牌」可停用口令；卸载应用会删除应用数据目录；云盘授权可在移动云盘官方客户端撤销。</li>
+  <li><b>拒绝</b>：不粘贴授权串时，应用不连接云盘，只保留本地界面与日志功能。</li>
+</ul>
+
+<h2>五、安全措施</h2>
+<ul>
+  <li>面板默认启用访问令牌；令牌错误次数过多会按来源 IP 冷却，降低暴力尝试风险。</li>
+  <li>应用以受限的包用户运行在容器内，不挂载 Docker 控制接口，不具备修改系统的能力。</li>
+  <li>接口响应附带 CSP、<code>X-Frame-Options</code>/<code>frame-ancestors</code>、<code>nosniff</code> 等安全头。</li>
+  <li>应用不写入用户未授权的位置，下载目录由用户在应用设置中指定。</li>
+</ul>
+
+<h2>六、未成年人</h2>
+<p>本应用面向具备 NAS 管理能力的成年用户，不针对未成年人设计，也不主动收集未成年人信息。</p>
+
+<h2>七、变更与联系</h2>
+<p>隐私政策如有变更，会随版本更新在本页面体现。问题反馈：<a href="https://github.com/CFM-tx/yun139-downloader/issues" target="_blank" rel="noopener">GitHub Issues</a>。</p>
+
+<p class="muted">本应用为第三方开源项目（AGPL-3.0），非中国移动官方产品。</p>
+</body>
+</html>

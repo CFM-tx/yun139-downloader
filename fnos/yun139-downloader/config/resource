@@ -1,4 +1,12 @@
 {
+  "docker-project": {
+    "projects": [
+      {
+        "name": "yun139-downloader",
+        "path": "docker"
+      }
+    ]
+  },
   "data-share": {
     "shares": [
       {

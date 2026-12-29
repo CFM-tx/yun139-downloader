@@ -209,7 +209,7 @@ async function loadMounts() {
       o.disabled = m.path !== current;   // 已经选着它了，至少能显示出来再改
     } else if (m.state === 'missing') {
       // 授权了但这台机器没把它挂进容器：列出来解释原因，但不让选
-      o.textContent = `${m.path}（已授权，未挂载进容器）`;
+      o.textContent = `${m.path}（旧版授权目录，本版不再自动挂载）`;
       o.disabled = true;
     } else {
       const size = m.free_gb == null ? '' : `，剩余 ${m.free_gb}GB`;
@@ -250,12 +250,12 @@ function renderDownloadHint() {
   hint.classList.remove('warn-text');
 
   if (!S.mounts.length) {
-    hint.textContent = '还没挂载下载目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
+    hint.textContent = '还没挂载下载目录：应用中心 → 139 下载器 → 设置 → 下载位置，保存后回这里刷新。';
     hint.classList.add('warn-text');
     return;
   }
   if (missing.length) {
-    hint.textContent = `${missing.map(m => m.path).join('、')} 已授权但没挂进容器，到应用设置里勾选挂载后刷新。`;
+    hint.textContent = `${missing.map(m => m.path).join('、')} 是旧版「授权目录」加的，本版不再自动挂载：到 应用设置 → 下载位置 改成容器内的挂载点。`;
     hint.classList.add('warn-text');
     return;
   }
@@ -269,7 +269,7 @@ function renderDownloadHint() {
     || usable.find(m => m.kind === 'authorized' && value.startsWith(m.path.replace(/\/$/, '') + '/'));
   const where = picked && picked.kind === 'authorized' && picked.source && picked.source !== picked.path
     ? `当前目录在宿主上是 ${picked.source}。` : '';
-  hint.textContent = where + '想加目录：应用中心 → 139 下载器 → 设置 → 授权目录，保存后回这里刷新。';
+  hint.textContent = where + '想换目录：应用中心 → 139 下载器 → 设置 → 下载位置，保存后容器会按新路径重建。';
 }
 
 async function loadVersion() {

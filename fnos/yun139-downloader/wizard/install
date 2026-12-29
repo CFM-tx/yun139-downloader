@@ -6,7 +6,7 @@
         "type": "text",
         "field": "wizard_download_dir",
         "label": "主下载目录",
-        "initValue": "/var/apps/yun139-downloader/shares/downloads",
+        "initValue": "/var/apps/yun139-downloader/share/downloads",
         "rules": [
           {
             "required": true,
@@ -20,13 +20,13 @@
       },
       {
         "type": "tips",
-        "helpText": "容器内映射为 /downloads。默认目录在系统卷，空间通常较小；建议改到数据卷上的目录，例如 /vol2/1000/Downloads/139（先在「文件管理」里建好该目录）。"
+        "helpText": "容器内映射为 /downloads。默认指向应用共享目录（安装时由系统创建并授好访问权限，可在文件管理里看到）。也可以填自己的数据卷目录，例如 /vol2/1000/Downloads/139，但该目录必须对应用用户可写，否则下载会失败。"
       },
       {
         "type": "text",
         "field": "wizard_download_dir2",
         "label": "第二下载目录（可选）",
-        "initValue": "/var/apps/yun139-downloader/shares/downloads2",
+        "initValue": "/var/apps/yun139-downloader/share/downloads2",
         "rules": [
           {
             "pattern": "^$|^/[^\\s]+$",

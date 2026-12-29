@@ -1,8 +1,8 @@
 appname=yun139-downloader
-version=1.0.3
+version=1.1.0
 display_name=139 下载器
 desc=把移动云盘（139）文件直接下载到飞牛本地盘，支持多线程分段、断点续传、任务队列、分享链接与访问令牌。
-changelog=修复实测报告问题：公网来源未启用访问令牌时直接拒绝（内网照旧免令牌）；已挂载的授权目录不再在面板误报「未挂载进容器」；安装/升级不再递归改下载目录属主（改用 fnOS trimacl 授权，用户仍可写）；应用数据卷 /data 置灰不可当下载目录；目录回退提示只弹一次。
+changelog=按飞牛官方开发规范重构应用形态：容器交回应用中心托管（声明 docker-project），应用以包用户运行、不再调系统内部命令；下载目录改为平台共享目录并由系统授 ACL，可在「应用设置 → 下载位置」里调整；同步修正商店更新说明与实际功能不一致的问题。
 source=thirdparty
 platform=all
 maintainer=CFM-tx
@@ -12,6 +12,6 @@ desktop_applaunchname=yun139-downloader.main
 service_port=8500
 checkport=true
 ctl_stop=true
-# 显式声明：应用设置里显示「可访问文件」，用户可授权任意目录
-disable_authorization_path=false
+# 下载目录通过「应用设置 → 下载位置」配置，不需要系统级授权目录入口
+disable_authorization_path=true
 os_min_version=1.2.0401

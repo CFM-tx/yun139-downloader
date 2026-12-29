@@ -1,7 +1,7 @@
 services:
   yun139-downloader:
     # 版本号要和 manifest 的 version 一致；升级时两处一起改
-    image: ghcr.io/cfm-tx/yun139-downloader:1.0.3
+    image: ghcr.io/cfm-tx/yun139-downloader:1.1.0
     container_name: yun139-downloader
     restart: unless-stopped
     ports:
@@ -14,9 +14,6 @@ services:
       FNOS_APP_NAME: yun139-downloader
       NAS_TYPE: fnos
       TRIM_API_TOKEN: ${TRIM_API_TOKEN:-}
-      # 应用设置里「授权目录」的结果（宿主路径，: 分隔）：透传进容器，
-      # 面板就能告诉用户「已授权但没挂进容器」，不必让人去猜 compose
-      TRIM_DATA_ACCESSIBLE_PATHS: "${TRIM_DATA_ACCESSIBLE_PATHS:-}"
       PANEL_FRAME_ANCESTORS: "'self' http://192.168.1.200:* https://nas.fnos88.xyz https://*.fnos88.xyz"
       # 不写死 PUID/PGID：飞牛的包用户 uid/gid 因机器而异（实测 960:955），
       # 写死 1000/1001 会让 /data（700，属主 960）不可写 → 启动自检 fatal、无限重启。
@@ -25,10 +22,12 @@ services:
       PGID: "${PGID:-}"
     volumes:
       - "${TRIM_PKGVAR}/data:/data"
-      # 主下载目录：默认用 data-share 里的 downloads（平台建目录并授 ACL），
-      # 安装向导可改成数据卷路径，例如 /vol2/1000/Downloads/139
-      - "${wizard_download_dir:-/var/apps/yun139-downloader/shares/downloads}:/downloads"
+      # 主下载目录：默认指向 data-share 声明的 downloads 共享目录
+      # （cmd/install_callback 会在容器启动前把该路径准备成平台共享目录的软链）。
+      # 用户也可在「应用设置 → 下载位置」里改成自己的数据卷目录，
+      # 但那需要该目录对应用用户可写——没有权限时下载会失败并给出提示。
+      - "${wizard_download_dir:-/var/apps/yun139-downloader/share/downloads}:/downloads"
       # 第二下载落点：同样是 data-share 声明过的目录，向导可改；
       # 面板「下载设置 → 下载目录」会把 /downloads2 一起列出
-      - "${wizard_download_dir2:-/var/apps/yun139-downloader/shares/downloads2}:/downloads2"
+      - "${wizard_download_dir2:-/var/apps/yun139-downloader/share/downloads2}:/downloads2"
       - "/var/run/trim_open_gateway_apiscope.socket:/var/run/trim_open_gateway_apiscope.socket:ro"

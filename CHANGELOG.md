@@ -1,5 +1,21 @@
 # 变更记录
 
+## v1.1.0 — 2026-12-29
+
+按飞牛官方开发文档（developer.fnnas.com）重构应用形态，解决三项「不能上架」的硬性问题。
+
+### 应用包形态（fnOS）
+
+- **容器交回平台托管**：`config/resource` 重新声明 `docker-project`，`cmd/main` 只保留 `status`（用 `/api/version` 健康探测，不依赖 docker 权限），start/stop 交平台处理。
+- **改为包用户运行**：`config/privilege` 从 `run-as: root` 改成 `run-as: package`；生命周期脚本不再 chown、不再调用系统内部命令。
+- **移除对未公开接口的依赖**：删掉 `cmd/grant_acl.sh` 与 `cmd/storage.sh`（此前靠 `trimacl` 给授权目录打 ACL、靠自生成的 compose override 挂载）。共享目录改由平台 `data-share` 创建并授 ACL。
+- **下载目录**：改由「应用设置 → 下载位置」（`wizard/config`）决定，默认指向 `<应用目录>/share/downloads`；`cmd/install_callback` 在容器启动前把该路径准备成平台共享目录的软链。`disable_authorization_path=true`，不再显示会误导的「可访问文件」授权入口。
+
+### 面板
+
+- 下载设置里的目录提示改为引导到「应用设置 → 下载位置」，旧版授权目录统一标注为「本版不再自动挂载」。
+- 新增《隐私政策》《用户协议》静态页，页脚可直接打开。
+
 ## v1.0.3 — 2026-12-29
 
 ### 默认不再裸奔（1.0.2 的 P0 修复被链路绕过了）
