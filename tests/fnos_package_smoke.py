@@ -47,11 +47,13 @@ print("[OK] resource：docker-project 由平台托管、双共享目录、api-sc
 for wiz in ("install", "config"):
     steps = json.loads((PKG / "wizard" / wiz).read_text())
     fields = [i["field"] for st in steps for i in st["items"] if "field" in i]
-    assert fields == ["wizard_download_dir", "wizard_download_dir2"], (wiz, fields)
+    # 安装页只留一个必填项，用户不用做任何选择，直接点确定
+    assert fields == ["wizard_download_dir"], (wiz, fields)
     init = {i["field"]: i.get("initValue") for st in steps for i in st["items"] if "field" in i}
     assert init["wizard_download_dir"] == "/var/apps/yun139-downloader/share/downloads", init
-    assert init["wizard_download_dir2"] == "/var/apps/yun139-downloader/share/downloads2", init
-print("[OK] wizard：默认指向应用共享目录（share，单数）")
+    tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
+    assert any("不用改" in t for t in tips), tips
+print("[OK] wizard：只有主下载目录一项，默认值可直接提交")
 
 ui = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]["yun139-downloader.main"]
 assert ui["port"] == manifest["service_port"] and ui["type"] == "iframe"

@@ -20,23 +20,7 @@
       },
       {
         "type": "tips",
-        "helpText": "容器内映射为 /downloads。默认指向应用共享目录（系统创建并授好访问权限）。改到自己的数据卷目录时必须确保该目录对应用用户可写，否则下载会失败。"
-      },
-      {
-        "type": "text",
-        "field": "wizard_download_dir2",
-        "label": "第二下载目录（可选）",
-        "initValue": "/var/apps/yun139-downloader/share/downloads2",
-        "rules": [
-          {
-            "pattern": "^$|^/[^\\s]+$",
-            "message": "留空或填绝对路径，以 / 开头，不要带空格"
-          }
-        ]
-      },
-      {
-        "type": "tips",
-        "helpText": "容器内映射为 /downloads2。留空时仍按默认共享目录挂载（系统创建并授好访问权限），只是面板不会把它当默认落点。"
+        "helpText": "默认值就是应用共享目录，不用改，点「确定」即可。改到自己的数据卷目录时必须确保该目录对应用用户可写，否则下载会失败。"
       }
     ]
   }
