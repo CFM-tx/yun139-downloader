@@ -80,7 +80,10 @@ check("上游全挂带错误", "失败" in dead["error"], dead)
 # ---------- HTTP 接口 ----------
 up._tags_from_github = fake_tags([f"v{__version__}"])
 up._tags_from_ghcr = fake_tags([])
-with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
+with TestClient(app) as c:
+    r = c.post("/api/login", json={"username": "admin",
+                                   "password": os.environ["PANEL_PASSWORD"]})
+    assert r.status_code == 200, r.text
     r = c.get("/api/update?force=1")
     check("GET /api/update 200", r.status_code == 200, r.text)
     body = r.json()

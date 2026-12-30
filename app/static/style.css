@@ -238,7 +238,12 @@ tbody tr:hover{background:#fafbff}
 .modal.show{display:flex}
 /* 确认框可能从任何弹窗里弹出（列日志、删任务），必须压在最上面 */
 #askModal{z-index:70}
-.sheet{background:#fff;border-radius:16px;max-width:640px;width:100%;padding:0;box-shadow:0 24px 60px rgba(15,23,42,.22);overflow:hidden}
+.sheet{background:#fff;border-radius:16px;max-width:640px;width:100%;padding:0;
+  box-shadow:0 24px 60px rgba(15,23,42,.22);overflow:hidden;
+  display:flex;flex-direction:column;max-height:calc(100vh - 10vh)}
+/* 内容比屏幕长时只滚中间正文，标题和底部按钮始终看得见 */
+.sheet-bd{overflow-y:auto;flex:1 1 auto;min-height:0}
+.sheet-ft{flex:0 0 auto}
 .sheet-hd{display:flex;align-items:center;justify-content:space-between;padding:20px 24px 0}
 .sheet-hd h2{margin:0;font-size:19px;font-weight:650}
 .sheet-hd .x{border:none;background:transparent;font-size:22px;line-height:1;color:#98a2b3;padding:2px 6px}
@@ -440,6 +445,9 @@ html[data-theme="dark"]{
   --shadow:0 1px 2px rgba(0,0,0,.35);--shadow-pop:0 16px 40px rgba(0,0,0,.5);
 }
 html[data-theme="dark"] body{background:var(--bg);color:var(--text)}
+/* 深色下 --blue 是浅蓝（用于文字/链接），主按钮要换回饱和蓝，否则白字看不清 */
+html[data-theme="dark"] button.primary{background:#2f6bff;border-color:#2f6bff;color:#fff}
+html[data-theme="dark"] button.primary:hover{background:#4a80ff;border-color:#4a80ff}
 html[data-theme="dark"] header{background:#0f1727;border-bottom-color:var(--line)}
 html[data-theme="dark"] .card,
 html[data-theme="dark"] .sheet,
@@ -797,3 +805,63 @@ html[data-theme="dark"] .sync-task .sync-progress{color:#8fb0ff}
 .storage-row .s-bad{color:#d92d20;font-weight:600}
 .storage-row .s-meta{color:#98a2b3;font-size:11.5px}
 .storage-row .s-hint{flex-basis:100%;color:#b45309;font-size:11.5px;line-height:1.5}
+
+/* ---------- 登录层（只有账号密码登录，不再有访问令牌输入框） ---------- */
+body.locked{overflow:hidden}
+.login-gate{
+  position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;
+  padding:24px;overflow:auto;
+  background:radial-gradient(120% 120% at 50% 0%,#e9f0ff 0%,#f6f8fd 55%,#eef2f9 100%);
+}
+html[data-theme="dark"] .login-gate{
+  background:radial-gradient(120% 120% at 50% 0%,#12203a 0%,#0b1220 60%,#070c16 100%);
+}
+.login-card{
+  width:100%;max-width:384px;background:var(--card);border-radius:18px;padding:26px 24px;
+  display:flex;flex-direction:column;gap:14px;box-shadow:0 24px 60px rgba(16,24,40,.16);
+  border:1px solid var(--line);
+}
+.login-brand{display:flex;align-items:center;gap:13px;margin-bottom:2px}
+.login-brand img{border-radius:14px;flex:0 0 auto}
+.login-brand h2{margin:0;font-size:19px;font-weight:650}
+.login-sub{color:var(--muted);font-size:12.5px;margin-top:3px}
+.login-card .field{margin:0;display:flex;flex-direction:column;gap:6px}
+.login-card .field label{font-size:13px;color:var(--muted);font-weight:500}
+.login-card .field input{width:100%}
+.login-error{
+  background:var(--red-weak);color:#b42318;border-radius:10px;padding:9px 12px;
+  font-size:13px;line-height:1.5;
+}
+html[data-theme="dark"] .login-error{background:rgba(229,72,77,.16);color:#ffb4b6}
+.login-error.info{background:var(--blue-weak);color:#1b4fd8}
+html[data-theme="dark"] .login-error.info{background:rgba(64,120,255,.18);color:#9fc0ff}
+.login-btn{width:100%;padding:12px 16px;font-size:15px;border-radius:12px;margin-top:2px}
+.login-btn[disabled]{opacity:.7}
+.login-foot{
+  color:var(--muted);font-size:12px;line-height:1.65;text-align:center;
+  border-top:1px solid var(--line);padding-top:12px;
+}
+.login-foot code{
+  background:var(--blue-weak);color:var(--blue-deep);padding:1px 5px;border-radius:5px;
+  font-size:11.5px;
+}
+html[data-theme="dark"] .login-foot code{background:rgba(47,107,255,.18);color:#9dbcff}
+
+.login-help{
+  background:transparent;border:none;color:var(--blue);font-size:13px;padding:2px;
+  cursor:pointer;align-self:flex-start;margin-top:-4px;
+}
+.login-help:hover{text-decoration:underline}
+/* 深色下全局 button 规则会把「忘记密码?」也刷成灰底，这里还原成链接样式 */
+html[data-theme="dark"] .login-help{
+  background:transparent;border-color:transparent;color:var(--blue);
+}
+html[data-theme="dark"] .login-help:hover{background:transparent;color:#8fb2ff}
+.login-helpbox{
+  background:var(--blue-weak);border:1px solid rgba(47,107,255,.22);border-radius:12px;
+  padding:12px 14px;font-size:12.5px;line-height:1.7;color:var(--text);max-height:38vh;overflow:auto;
+}
+.login-helpbox ol{margin:0;padding-left:18px}
+.login-helpbox li{margin:6px 0}
+.login-helpbox .lh-note{color:var(--muted);margin-top:8px}
+html[data-theme="dark"] .login-helpbox{background:rgba(47,107,255,.12);border-color:rgba(47,107,255,.3)}

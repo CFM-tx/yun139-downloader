@@ -1,11 +1,13 @@
-"""面板访问令牌：可启用/停用，配置落在 /data/access_token_settings.json。
+"""面板账号与密码登录：账号密码存在 `/data/panel_account.json`，会话存在内存 + cookie。
 
-优先级：
-1. `/data/access_token_settings.json`（面板开关，enabled=false 时面板开放）
-2. `/data/panel_auth.json`（v2.0.1 的旧密码文件，兼容）
-3. `PANEL_PASSWORD_FILE` / `PANEL_PASSWORD`（部署初始值）
+与旧版「访问令牌」的区别：不再有可放在 URL/请求头里的共享口令，只有
+「用户名 + 密码登录 → 服务端发会话 cookie」这一条路径，登出即失效。
 
-令牌只存 PBKDF2 派生值，不落明文；配置文件权限 600。
+- 账号文件只存 PBKDF2 派生值，不落明文，权限 600。
+- 首次启动（账号文件不存在）生成初始密码，写 `/data/panel_password.txt`(600) 并打启动日志；
+  用户改过密码后该文件即被删除，避免明文长期留在磁盘上。
+- 旧版的 `access_token_settings.json` / `panel_auth.json` 是单向哈希，无法还原成密码，
+  启动时改名为 `.migrated-<时间戳>` 停用，并重新生成初始密码。
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import hmac
 import json
 import os
 import secrets
+import string
 import sys
 import threading
 import time
@@ -26,30 +29,33 @@ from . import config as cfgmod
 ITERATIONS = 200_000
 ALGO = "pbkdf2_sha256"
 MAX_LEN = 200
+MIN_LEN = 8
 
-_state: dict = {"stored": None, "plain": "", "settings": None}
+DEFAULT_USERNAME = "admin"
+SESSION_COOKIE = "panel_session"
+SESSION_IDLE_SEC = 30 * 60          # 30 分钟无操作自动失效
+SESSION_ABS_SEC = 7 * 24 * 3600     # 会话最长 7 天
+
+_state: dict = {"account": None}
 _loaded = False
+_lock = threading.Lock()
+_sessions: dict[str, dict] = {}
 
 
-def settings_path() -> Path:
-    return cfgmod.DATA_DIR / "access_token_settings.json"
+def account_path() -> Path:
+    return cfgmod.DATA_DIR / "panel_account.json"
 
 
-def legacy_path() -> Path:
-    return cfgmod.DATA_DIR / "panel_auth.json"
+def password_file() -> Path:
+    return cfgmod.DATA_DIR / "panel_password.txt"
 
 
-def _load_plain() -> str:
-    pw = os.environ.get("PANEL_PASSWORD", "").strip()
-    if pw:
-        return pw
-    secret = os.environ.get("PANEL_PASSWORD_FILE", "").strip()
-    if secret:
-        try:
-            return Path(secret).read_text("utf-8").strip()
-        except OSError as e:
-            print(f"[启动] 读取 PANEL_PASSWORD_FILE 失败：{e}", file=sys.stderr, flush=True)
-    return ""
+def _legacy_files() -> list[Path]:
+    return [cfgmod.DATA_DIR / "access_token_settings.json", cfgmod.DATA_DIR / "panel_auth.json"]
+
+
+def _username() -> str:
+    return os.environ.get("PANEL_USERNAME", "").strip() or DEFAULT_USERNAME
 
 
 def _valid_hash(data: dict) -> bool:
@@ -61,7 +67,8 @@ def _valid_hash(data: dict) -> bool:
     return True
 
 
-def _read_hash(path: Path, label: str) -> dict | None:
+def _read_account() -> dict | None:
+    path = account_path()
     if not path.exists():
         return None
     try:
@@ -69,63 +76,129 @@ def _read_hash(path: Path, label: str) -> dict | None:
         _valid_hash(data)
         return data
     except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"[启动] 读取{label}失败，忽略：{e}", file=sys.stderr, flush=True)
+        print(f"[启动] 读取面板账号失败，忽略：{e}", file=sys.stderr, flush=True)
         return None
 
 
-def _read_settings() -> dict | None:
-    path = settings_path()
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text("utf-8"))
-        if not isinstance(data.get("enabled"), bool):
-            raise TypeError("enabled 必须是布尔值")
-        if data.get("hash"):
-            _valid_hash(data)
-        return data
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"[启动] 读取访问令牌设置失败，忽略：{e}", file=sys.stderr, flush=True)
-        return None
+def _hash_password(password: str, salt: bytes | None = None) -> dict:
+    salt = salt or secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, ITERATIONS)
+    return {
+        "algo": ALGO,
+        "iter": ITERATIONS,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "hash": base64.b64encode(dk).decode("ascii"),
+    }
 
 
-def init() -> None:
+def _write_account(password: str) -> None:
     global _loaded
-    if _loaded:
-        return
-    _state["plain"] = _load_plain()
-    _state["stored"] = _read_hash(legacy_path(), "旧面板密码文件")
-    _state["settings"] = _read_settings()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    old = _state["account"] or {}
+    data = {
+        "username": old.get("username") or _username(),
+        "created_at": old.get("created_at") or now,
+        "updated_at": now,
+        **_hash_password(password),
+    }
+    path = account_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    _state["account"] = data
     _loaded = True
 
 
-def enabled() -> bool:
-    """访问令牌验证是否启用；设置文件里的 enabled 优先。"""
+def _write_password_file(password: str) -> None:
+    """初始密码落盘，方便用户在文件管理里查；改密码后由调用方删除。"""
+    path = password_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(password + "\n", "utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"[启动] 写入 panel_password.txt 失败：{e}", file=sys.stderr, flush=True)
+
+
+def _remove_password_file() -> None:
+    try:
+        password_file().unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"[启动] 删除 panel_password.txt 失败：{e}", file=sys.stderr, flush=True)
+
+
+def _gen_password(length: int = 12) -> str:
+    """避开 0/O/1/l/I 这些抄起来会认错的字符。"""
+    alphabet = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1lI")
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def _retire_legacy() -> list[str]:
+    """旧版令牌文件是单向哈希，兑换不回密码；改名停用，返回处理过的文件名。"""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    done = []
+    for path in _legacy_files():
+        if not path.exists():
+            continue
+        try:
+            path.rename(path.with_name(f"{path.name}.migrated-{stamp}"))
+            done.append(path.name)
+        except OSError as e:
+            print(f"[启动] 停用旧令牌文件 {path.name} 失败：{e}", file=sys.stderr, flush=True)
+    return done
+
+
+def init() -> None:
+    """读取账号；没有就创建（含初始密码生成）。返回本次生成的明文密码（仅首次）。"""
+    global _loaded
+    if _loaded:
+        return
+    with _lock:
+        if _loaded:
+            return
+        account = _read_account()
+        if account is None:
+            retired = _retire_legacy()
+            if retired:
+                print(f"[启动] 已停用旧版访问令牌文件：{'、'.join(retired)}；"
+                      "面板改为账号密码登录，将生成新的初始密码。", flush=True)
+            password = os.environ.get("PANEL_PASSWORD", "").strip() or _gen_password()
+            _write_account(password)
+            _write_password_file(password)
+            _loaded = True
+            _state["fresh_password"] = password
+            return
+        _state["account"] = account
+        _loaded = True
+
+
+def fresh_password() -> str | None:
+    """首次创建账号时生成的初始密码明文（其它情况为 None），供启动日志使用。"""
     init()
-    settings = _state["settings"]
-    if settings:
-        return bool(settings["enabled"])
-    return bool(_state["stored"] or _state["plain"])
+    return _state.pop("fresh_password", None)
+
+
+def username() -> str:
+    init()
+    account = _state["account"] or {}
+    return str(account.get("username") or _username())
+
+
+def enabled() -> bool:
+    """面板是否要求登录：账号存在即要求（不再有「关闭验证」开关）。"""
+    init()
+    return bool(_state["account"])
 
 
 def source() -> str:
     init()
-    settings = _state["settings"]
-    if settings:
-        return "settings" if settings["enabled"] else "settings-disabled"
-    if _state["stored"]:
-        return "file"
-    if _state["plain"]:
-        return "env"
-    return "none"
-
-
-def active_hash() -> dict | None:
-    init()
-    settings = _state["settings"]
-    if settings and settings.get("hash"):
-        return settings
-    return _state["stored"]
+    return "account" if _state["account"] else "none"
 
 
 def _check(data: dict, provided: str) -> bool:
@@ -135,25 +208,142 @@ def _check(data: dict, provided: str) -> bool:
     return hmac.compare_digest(calc, expected)
 
 
-def verify(provided: str) -> bool:
+def verify(user: str, password: str) -> bool:
     init()
-    provided = str(provided or "")
-    if len(provided) > MAX_LEN:
+    password = str(password or "")
+    user = str(user or "").strip()
+    if not password or len(password) > MAX_LEN:
         return False
-    if not enabled():
+    account = _state["account"]
+    if not account:
+        return False
+    if not hmac.compare_digest(user.lower(), username().lower()):
+        # 用户名错也走一次哈希，避免通过响应时间判断账号是否存在
+        _check(account, password)
+        return False
+    return _check(account, password)
+
+
+WEAK_PASSWORDS = {
+    "12345678", "123456789", "1234567890", "password", "passw0rd", "admin123",
+    "admin888", "qwertyui", "1qaz2wsx", "abc12345", "iloveyou", "88888888",
+}
+
+
+def validate_password(password: str, user: str = "") -> None:
+    """面板密码策略：够长、不等于账号名、不是常见弱口令。不满足抛 ValueError。"""
+    password = str(password or "")
+    if not (MIN_LEN <= len(password) <= MAX_LEN):
+        raise ValueError(f"密码长度需要 {MIN_LEN}–{MAX_LEN} 位")
+    if password.strip() != password:
+        raise ValueError("密码首尾不能有空格")
+    if user and password.lower() == str(user).strip().lower():
+        raise ValueError("密码不能和账号相同")
+    if password.lower() in WEAK_PASSWORDS:
+        raise ValueError("这个密码太常见了，换一个")
+    if len(set(password)) < 4:
+        raise ValueError("密码至少要有 4 种不同字符，别用 88888888 这类")
+
+
+def set_password(new_password: str, user: str = "") -> None:
+    init()
+    validate_password(new_password, user or username())
+    _write_account(new_password)
+    _remove_password_file()
+
+
+def reset_account(password: str = "") -> str:
+    """重置面板账号：删掉账号文件，重新生成初始密码（写在 panel_password.txt）。
+
+    忘记密码时用：在文件管理里删 data/panel_account.json 后重启应用，效果相同；
+    这里是给命令行 / 环境变量用法准备的同一套逻辑。
+    """
+    global _loaded
+    with _lock:
+        strip = password.strip()
+        if strip:
+            validate_password(strip, _username())
+        else:
+            strip = os.environ.get("PANEL_PASSWORD", "").strip() or _gen_password()
+        try:
+            account_path().unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise OSError(f"删除旧账号文件失败：{e}")
+        _state["account"] = None
+        _loaded = False
+        _sessions.clear()
+        _write_account(strip)
+        _write_password_file(strip)
+        _state["fresh_password"] = strip
+        return strip
+
+
+# ---------- 会话 ----------
+def _session_gc(now: float) -> None:
+    dead = [sid for sid, rec in _sessions.items()
+            if now - float(rec.get("last") or 0) > SESSION_IDLE_SEC
+            or now - float(rec.get("created") or 0) > SESSION_ABS_SEC]
+    for sid in dead:
+        _sessions.pop(sid, None)
+
+
+def create_session(ip: str = "", ua: str = "") -> str:
+    init()
+    sid = secrets.token_urlsafe(32)
+    now = time.time()
+    with _lock:
+        _session_gc(now)
+        _sessions[sid] = {"created": now, "last": now,
+                          "ip": str(ip or ""), "ua": str(ua or "")[:120]}
+    return sid
+
+
+def session_valid(sid: str) -> bool:
+    sid = str(sid or "")
+    if not sid:
+        return False
+    now = time.time()
+    with _lock:
+        rec = _sessions.get(sid)
+        if not rec:
+            return False
+        if now - float(rec.get("created") or 0) > SESSION_ABS_SEC:
+            _sessions.pop(sid, None)
+            return False
+        if now - float(rec.get("last") or 0) > SESSION_IDLE_SEC:
+            _sessions.pop(sid, None)
+            return False
+        rec["last"] = now
         return True
-    data = active_hash()
-    if data:
-        return _check(data, provided)
-    if _state["plain"]:
-        return hmac.compare_digest(provided, _state["plain"])
-    # 启用了验证却没有任何令牌，属于坏配置：宁可锁死，也不放行
-    return False
 
 
-# ---------- 令牌失败限速 ----------
-# 只做「同一来源连续失败」的短冷却：公网爆破时不必让每次猜测都拿到一次哈希计算，
-# 也不至于把密码输错一次的正常用户长期挡在外面。
+def revoke_session(sid: str) -> None:
+    with _lock:
+        _sessions.pop(str(sid or ""), None)
+
+
+def revoke_other_sessions(keep: str = "") -> int:
+    """改密码后把其它设备踢下线，保留当前这条。"""
+    keep = str(keep or "")
+    with _lock:
+        others = [sid for sid in _sessions if sid != keep]
+        for sid in others:
+            _sessions.pop(sid, None)
+    return len(others)
+
+
+def session_count() -> int:
+    now = time.time()
+    with _lock:
+        _session_gc(now)
+        return len(_sessions)
+
+
+# ---------- 登录失败限速 ----------
+# 同一来源连续失败 5 次，冷却 60 秒：公网爆破时不必每次猜测都算一次哈希，
+# 也不至于把输错一次密码的正常用户长期挡在外面。
 MAX_FAILS = 5
 COOLDOWN_SEC = 60
 _MAX_TRACKED = 2000
@@ -178,7 +368,6 @@ def client_cooldown(ip: str) -> int:
             return 0
         until = float(rec.get("until") or 0)
         if not until:
-            # 还在累计失败次数，尚未进入冷却
             return 0
         if until <= now:
             _fails.pop(ip, None)
@@ -194,7 +383,6 @@ def note_failure(ip: str) -> bool:
     now = _now()
     with _rate_lock:
         if len(_fails) > _MAX_TRACKED:
-            # 上限保护：清掉已过期的，仍然过多就整体丢弃，避免被伪造来源撑爆内存
             stale = [k for k, v in _fails.items() if float(v.get("until") or 0) <= now]
             for k in stale:
                 _fails.pop(k, None)
@@ -219,86 +407,3 @@ def note_success(ip: str) -> None:
         if rec and float(rec.get("until") or 0) > _now():
             return  # 冷却中，不因为一次成功就提前放行
         _fails.pop(ip, None)
-
-
-def _hash_token(token: str) -> dict:
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", token.encode("utf-8"), salt, ITERATIONS)
-    return {
-        "algo": ALGO,
-        "iter": ITERATIONS,
-        "salt": base64.b64encode(salt).decode("ascii"),
-        "hash": base64.b64encode(dk).decode("ascii"),
-    }
-
-
-def _write_settings(enabled_flag: bool, token: str = "") -> None:
-    global _loaded
-    current = _state["settings"] or {}
-    if token:
-        if not (8 <= len(token) <= MAX_LEN):
-            raise ValueError("访问令牌长度需要 8–200 位")
-        data = {"enabled": enabled_flag, **_hash_token(token)}
-    else:
-        data = {"enabled": enabled_flag}
-        if current.get("hash"):
-            data.update({k: current[k] for k in ("algo", "iter", "salt", "hash")})
-        elif _state["stored"]:
-            data.update(_state["stored"])
-    path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data), "utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    _state["settings"] = data
-    _loaded = True
-
-
-def set_enabled(enabled_flag: bool, token: str = "", current_token: str = "") -> None:
-    """启用/停用访问令牌。
-
-    - 启用：token 为新的访问令牌；留空则沿用旧密码/环境变量（若存在）。
-    - 停用：当前处于启用状态时，必须提供正确的 current_token。
-    """
-    init()
-    was_enabled = enabled()
-    if was_enabled and not verify(current_token):
-        raise PermissionError("当前访问令牌不正确")
-    # 已停用时再次停用是幂等的，无需校验
-    if enabled_flag and not token and not active_hash() and not _state["plain"]:
-        raise ValueError("启用验证需要设置访问令牌（至少 8 位）")
-    _write_settings(bool(enabled_flag), token)
-
-
-def bootstrap_default() -> str | None:
-    """首次启动且没有任何令牌来源时，自动生成一个并启用。
-
-    默认关闭意味着：面板一旦被反代到公网，任何人不带令牌就能读 /api/config
-    （里面有手机号）、改下载目录、下发任务。实测就是这么裸奔的。
-    这里只在「从未配置过」时动作一次，用户之后在面板里关掉是明确的个人选择。
-    返回生成的明文，仅用于启动日志与 /data/panel_key.txt。
-    """
-    init()
-    if _state["settings"] is not None or _state["stored"] or _state["plain"]:
-        return None
-    token = secrets.token_urlsafe(9)          # 12 位，够随机也不难抄
-    _write_settings(True, token)
-    try:
-        path = cfgmod.DATA_DIR / "panel_key.txt"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(token, "utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except OSError as e:
-        print(f"[启动] 写入 panel_key.txt 失败：{e}", file=sys.stderr, flush=True)
-    return token
-
-
-def set_password(new_password: str) -> None:
-    """兼容旧接口：等价于启用验证并写入新令牌。"""
-    init()
-    if not (8 <= len(new_password) <= MAX_LEN):
-        raise ValueError("密码长度需要 8–200 位")
-    _write_settings(True, new_password)

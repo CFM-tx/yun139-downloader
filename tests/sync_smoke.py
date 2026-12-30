@@ -90,7 +90,10 @@ def wait_tasks(c: TestClient, timeout: float = 15.0) -> list[dict]:
     raise AssertionError("下载任务未结束")
 
 
-with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
+with TestClient(app) as c:
+    r = c.post("/api/login", json={"username": "admin",
+                                   "password": os.environ["PANEL_PASSWORD"]})
+    assert r.status_code == 200, r.text
     r = c.post("/api/setup", json={"mode": "authorization",
                                    "authorization": "Basic " + h.make_auth(days=1),
                                    "download_root": str(tmp / "dl")})
@@ -100,7 +103,7 @@ with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     assert r.status_code == 200, r.text
     row = r.json()
     assert row["remote_path"] == "/" and row["local_dir"] == "同步测试", row
-    c.delete(f"/api/syncs/{row['id']}")
+    assert c.delete(f"/api/syncs/{row['id']}").status_code == 200
 
     r = c.post("/api/syncs", json={"name": "子目录同步", "remote_path": "/sub",
                                    "local_dir": "同步测试", "interval_min": 60,

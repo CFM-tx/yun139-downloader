@@ -82,25 +82,34 @@ async def lifespan(app: FastAPI):
                   file=sys.stderr, flush=True)
             sys.stderr.flush()
             os._exit(2)
-    # 从没配置过令牌就自动生成一个并启用：默认开启才叫安全，默认关闭等于把配置摊在公网上
-    new_token = auth.bootstrap_default()
-    if new_token:
-        logs.add("warn", "已自动生成面板访问令牌",
-                 "首次启动，为防面板被公网访问时裸奔；令牌已写入 /data/panel_key.txt 与本次启动日志，"
-                 "可在「设置 → 访问令牌」修改。")
-        print(f"[启动] 已自动生成面板访问令牌：{new_token}\n"
-              "[启动] 浏览器打开面板时输入一次即可（会记住在 cookie 里）；"
-              "也可在 /data/panel_key.txt 查看，「设置 → 访问令牌」里修改。", flush=True)
+    # 面板一律要求账号密码登录（没有「关闭验证」的开关）
+    if (os.environ.get("PANEL_RESET_PASSWORD") or "").strip().lower() in ("1", "true", "yes"):
+        # 忘记密码时的应急开关：设一次、启动一次即重置，重置后请把变量去掉
+        reset_pw = auth.reset_account()
+        logs.add("warn", "面板密码已按 PANEL_RESET_PASSWORD 重置",
+                 "重置开关生效一次；请记下新密码后移除该环境变量，避免每次重启都重置。")
+        print(f"[启动] 已按 PANEL_RESET_PASSWORD 重置面板密码：{reset_pw}\n"
+              "[启动] 新密码同时写在 data/panel_password.txt；请登录后改掉，并移除 PANEL_RESET_PASSWORD。",
+              flush=True)
+    auth.init()
+    new_password = auth.fresh_password()
+    if new_password:
+        logs.add("warn", "已生成面板初始密码",
+                 f"账号 {auth.username()}，为防止面板被公网访问时裸奔；初始密码已写入 "
+                 "文件管理中的 data/panel_password.txt，登录后请在「登录与密码」里改掉。")
+        print(f"[启动] 面板初始账号 {auth.username()}，初始密码：{new_password}\n"
+              "[启动] 打开面板用账号密码登录；密码也写在 data/panel_password.txt（改密码后该文件会自动删除）。",
+              flush=True)
     if not auth.enabled():
-        logs.add("warn", "访问令牌验证未启用",
-                 "任何能访问端口的人都能提交下载任务；建议在「设置 → 访问令牌」里启用。")
-        print("[启动] 警告：面板未启用访问令牌，任何能访问端口的人都能提交下载任务。"
-              "请配置 PANEL_PASSWORD 或在面板里启用访问令牌。", file=sys.stderr, flush=True)
+        logs.add("error", "面板账号未就绪",
+                 "账号文件写入失败（数据目录不可写？），面板将拒绝所有接口访问。")
+        print("[启动] 错误：面板账号文件不可用，接口会被拒绝；请检查数据目录权限。",
+              file=sys.stderr, flush=True)
     else:
-        logs.add("info", "访问令牌验证已启用", f"来源：{auth.source()}，配置文件：{auth.settings_path()}")
+        logs.add("info", "面板登录已启用", f"账号 {auth.username()}，账号文件 {auth.account_path()}")
     print(f"[启动] yun139-downloader v{__version__} 就绪：数据目录={cfgmod.DATA_DIR}，"
           f"下载目录={cfg['download_root']}，进程={report['uid']}，"
-          f"访问令牌={'已启用（' + auth.source() + '）' if auth.enabled() else '未启用'}", flush=True)
+          f"面板登录={'已启用（' + auth.username() + '）' if auth.enabled() else '未启用'}", flush=True)
     logs.add("success", "服务启动完成",
              f"v{__version__}，下载目录 {cfg['download_root']}，"
              f"并发 {cfg['max_tasks']}，线程 {cfg['threads']}，进程 {report['uid']}")
@@ -125,8 +134,8 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # 飞牛应用包需要在 fnOS 桌面（不同源）里嵌入，由 compose 通过该变量放开到 NAS 域名；
 # 未设置时仍然发送 X-Frame-Options: DENY，避免公网被任意站点套框。
 FRAME_ANCESTORS = os.environ.get("PANEL_FRAME_ANCESTORS", "").strip()
-# 无需访问令牌即可读取的接口：登录页要显示版本号
-PUBLIC_API = {"/api/version"}
+# 无需登录即可访问的接口：登录页要拿版本号、判断登录状态、提交账号密码
+PUBLIC_API = {"/api/version", "/api/session", "/api/login", "/api/reset-help"}
 
 
 def _client_ip(request: Request) -> str:
@@ -147,35 +156,51 @@ def _is_lan(ip: str) -> bool:
     return addr.is_private or addr.is_loopback or addr.is_link_local
 
 
+# 带会话 cookie 的写请求必须是 JSON：跨站表单提交（text/plain、form-data）拿不到这个头，
+# 配合 SameSite=Lax 一起挡 CSRF。GET 不受影响。
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api") and path not in PUBLIC_API and auth.source() == "none":
-        # 从没配置过令牌：启动时会自动生成一个（见 auth.bootstrap_default），
-        # 走到这里说明数据目录不可写、生成不了 —— 那就拒绝，别再裸奔。
-        ip = _client_ip(request)
-        logs.add("warn", "接口被拒绝：没有可用令牌", f"来源 {ip}，数据目录不可写或令牌配置丢失。")
-        return JSONResponse(
-            {"detail": "面板还没有访问令牌（数据目录不可写？），请查看应用日志", "code": "token_required"},
-            status_code=401)
-    if path.startswith("/api") and path not in PUBLIC_API and auth.enabled():
-        ip = request.client.host if request.client else ""
-        wait = auth.client_cooldown(ip)
-        if wait:
+    if path.startswith("/api") and path not in PUBLIC_API:
+        if not auth.enabled():
+            # 账号文件不可用（数据目录不可写）：拒绝，别让面板裸奔
+            logs.add("warn", "接口被拒绝：面板账号未就绪", f"来源 {_client_ip(request)}")
             return JSONResponse(
-                {"detail": f"访问令牌错误次数过多，请 {wait} 秒后再试"},
-                status_code=429, headers={"Retry-After": str(wait)})
-        key = request.headers.get("x-panel-key") or request.cookies.get("panel_key") or ""
-        if not auth.verify(key):
-            if auth.note_failure(ip):
-                logs.add("warn", "访问令牌错误次数过多",
-                         f"来源 {ip}，暂停 {auth.COOLDOWN_SEC} 秒。如果这不是你在操作，"
-                         "请检查面板是否直接暴露在公网。")
-            return JSONResponse({"detail": "访问令牌错误"}, status_code=401)
-        auth.note_success(ip)
+                {"detail": "面板账号文件不可用（数据目录不可写？），请查看应用日志",
+                 "code": "account_unavailable"},
+                status_code=401)
+        sid = request.cookies.get(auth.SESSION_COOKIE) or ""
+        if not auth.session_valid(sid):
+            return JSONResponse({"detail": "请先登录", "code": "login_required"}, status_code=401)
+        if request.method not in SAFE_METHODS:
+            # 带 body 的写请求必须是 JSON（跨站表单拿不到这个头）
+            clen = (request.headers.get("content-length") or "").strip()
+            has_body = clen not in ("", "0") or bool(request.headers.get("transfer-encoding"))
+            ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if has_body and ctype != "application/json":
+                return JSONResponse({"detail": "请求格式不对（需要 JSON）", "code": "bad_content_type"},
+                                    status_code=415)
+            # 浏览器带 Origin 时必须是本站（反代下按 Host 比对）
+            origin = (request.headers.get("origin") or "").strip()
+            host = (request.headers.get("host") or "").strip()
+            if origin and host and origin.split("://")[-1].split("/")[0] != host:
+                logs.add("warn", "跨站写请求被拒绝", f"来源 {_client_ip(request)} origin={origin}")
+                return JSONResponse({"detail": "跨站请求被拒绝", "code": "cross_site"},
+                                    status_code=403)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    if path.startswith("/api"):
+        # 接口响应可能是配置/日志/任务，别让浏览器或中间层缓存下来
+        resp.headers.setdefault("Cache-Control", "no-store")
+    scheme = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() \
+        or request.url.scheme
+    if scheme == "https":
+        # 反代成 HTTPS 时加 HSTS，避免降级回明文
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=15552000")
     if not FRAME_ANCESTORS:
         resp.headers.setdefault("X-Frame-Options", "DENY")
     # 面板页面使用内联 style 与 onclick，script/style 需保留 unsafe-inline；
@@ -266,6 +291,105 @@ async def version():
             "preflight_ok": bool(PREFLIGHT.get("ok"))}
 
 
+# ---------- 面板登录 ----------
+def _session_cookie_kwargs(request: Request, max_age: int) -> dict:
+    """反代到公网时（HTTPS）要加 Secure，否则浏览器可能拒收或明文传输。"""
+    fwd = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    secure = fwd == "https" or request.url.scheme == "https"
+    return {"httponly": True, "samesite": "lax", "path": "/",
+            "max_age": max_age, "secure": secure}
+
+
+@app.get("/api/session")
+async def session_state(request: Request):
+    """登录页用它判断要不要显示账号密码框。"""
+    sid = request.cookies.get(auth.SESSION_COOKIE) or ""
+    ok = auth.session_valid(sid)
+    return {"authenticated": ok, "username": auth.username() if ok else "",
+            "account_ready": auth.enabled(), "version": __version__}
+
+
+@app.get("/api/reset-help")
+async def reset_help():
+    """忘记密码时该怎么做：给登录页展示，只说明操作，不提供任何绕过入口、也不暴露安装路径。"""
+    return {
+        "username": auth.username(),
+        "steps": [
+            "打开飞牛「文件管理」，进入应用数据目录 data（应用中心 → 139 下载器 → 应用文件，"
+            "里面的 panel_account.json 就是账号文件）。",
+            "删除 panel_account.json，然后在应用中心把 139 下载器「重启」。",
+            "重启后会生成新的初始密码，写在同目录的 panel_password.txt 里。用它登录，"
+            "登录后立刻在「设置 → 登录与密码」改成自己的密码。",
+            "也可以在应用设置里临时加环境变量 PANEL_RESET_PASSWORD=1 再重启，效果相同；"
+            "重置成功后请把该变量删掉。",
+        ],
+        "note": "重置必须能操作 NAS 上的文件或应用设置（等同于管理员权限），面板本身不提供无验证的找回入口。",
+    }
+
+
+@app.post("/api/login")
+async def panel_login(request: Request, payload: dict = Body(...)):  # noqa: B008
+    ip = _client_ip(request)
+    user = str(payload.get("username") or "").strip()
+    password = str(payload.get("password") or "")
+    if not auth.enabled():
+        raise HTTPException(503, "面板账号文件不可用，请检查数据目录权限后重启应用")
+    wait = auth.client_cooldown(ip)
+    if wait:
+        raise HTTPException(429, f"密码错误次数过多，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(int(wait))})
+    if not auth.verify(user, password):
+        locked = auth.note_failure(ip)
+        logs.add("warn", "面板登录失败",
+                 f"账号 {user or '（空）'}，来源 {ip}" + ("，已暂停该来源 60 秒" if locked else ""))
+        raise HTTPException(401, "账号或密码不正确")
+    auth.note_success(ip)
+    old = request.cookies.get(auth.SESSION_COOKIE) or ""
+    auth.revoke_session(old)
+    sid = auth.create_session(ip, request.headers.get("user-agent") or "")
+    logs.add("success", "面板登录成功", f"账号 {auth.username()}，来源 {ip}")
+    resp = JSONResponse({"ok": True, "username": auth.username()})
+    # cookie 按最长有效期下发；「30 分钟无操作失效」由服务端会话表判定
+    resp.set_cookie(auth.SESSION_COOKIE, sid, **_session_cookie_kwargs(request, auth.SESSION_ABS_SEC))
+    return resp
+
+
+@app.post("/api/logout")
+async def panel_logout(request: Request):
+    sid = request.cookies.get(auth.SESSION_COOKIE) or ""
+    auth.revoke_session(sid)
+    logs.add("info", "面板已退出登录", f"来源 {_client_ip(request)}")
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.post("/api/panel-password")
+async def change_panel_password(request: Request, payload: dict = Body(...)):  # noqa: B008
+    """改密码：要已登录，并且必须填对当前密码。改完把其它设备踢下线。"""
+    old = str(payload.get("old_password") or "")
+    new = str(payload.get("new_password") or "").strip()
+    confirm = str(payload.get("confirm_password") or new)
+    if not auth.verify(auth.username(), old):
+        raise HTTPException(403, "当前密码不正确")
+    if not (auth.MIN_LEN <= len(new) <= auth.MAX_LEN):
+        raise HTTPException(400, f"新密码长度需要 {auth.MIN_LEN}–{auth.MAX_LEN} 位")
+    if new != confirm:
+        raise HTTPException(400, "两次输入的新密码不一致")
+    if new == old:
+        raise HTTPException(400, "新密码不能和当前密码相同")
+    try:
+        auth.set_password(new)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"账号文件写入失败：{e.strerror or e}")
+    kicked = auth.revoke_other_sessions(keep=request.cookies.get(auth.SESSION_COOKIE) or "")
+    logs.add("success", "面板密码已修改",
+             f"账号 {auth.username()}，已让其它 {kicked} 个登录会话失效")
+    return {"ok": True, "kicked": kicked, "username": auth.username()}
+
+
 # ---------- 版本检查 ----------
 @app.get("/api/update")
 async def check_update(force: bool = False):
@@ -303,8 +427,9 @@ async def download_diagnostics():
         "platform": platform.platform(),
         "uid": PREFLIGHT.get("uid", ""),
         "data_dir": str(cfgmod.DATA_DIR),
-        "access_token_enabled": auth.enabled(),
-        "access_token_source": auth.source(),
+        "panel_login_enabled": auth.enabled(),
+        "panel_username": auth.username(),
+        "panel_sessions": auth.session_count(),
         "preflight_ok": bool(PREFLIGHT.get("ok")),
         "fnos": fnos.platform_config() if fnos.available() else {},
         "nas": sysinfo.summary(),
@@ -334,17 +459,14 @@ async def get_config():
     c["mail_cookies_set"] = bool(c.get("mail_cookies"))
     c["authorization"] = ""
     c["mail_cookies"] = ""
-    c["access_token_enabled"] = auth.enabled()
-    c["access_token_source"] = auth.source()
+    c["panel_username"] = auth.username()
     tz = time.strftime("%Z") or ""
     # 没设 TZ 时 glibc 会返回 "+08" 这种，前端只保留偏移量就够了
     c["timezone"] = "" if tz[:1] in "+-0123456789" else tz
     off = -time.timezone if not time.localtime().tm_isdst else -time.altzone
     hh, mm = divmod(abs(off) // 60, 60)
     c["timezone_offset"] = f"UTC{'+' if off >= 0 else '-'}{hh:02d}:{mm:02d}"
-    c["access_token_path"] = str(auth.settings_path())
-    c["panel_password_set"] = auth.enabled()
-    c["panel_password_source"] = auth.source()
+    c["panel_sessions"] = auth.session_count()
     return c
 
 
@@ -457,51 +579,6 @@ async def set_config(payload: dict = Body(...)):  # noqa: B008
         if item["name"] == "下载目录":
             checks[i] = preflight.probe_writable(root, "下载目录", preflight.WARN)
     return {"ok": True}
-
-
-@app.post("/api/access-token")
-async def update_access_token(payload: dict = Body(...)):  # noqa: B008
-    """启用/停用访问令牌；停用时必须带当前令牌。"""
-    enabled_flag = bool(payload.get("enabled"))
-    token = str(payload.get("token") or "").strip()
-    current = str(payload.get("current_token") or "")
-    try:
-        auth.set_enabled(enabled_flag, token=token, current_token=current)
-    except PermissionError as e:
-        logs.add("warn", "访问令牌设置失败", str(e))
-        raise HTTPException(403, str(e))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except OSError as e:
-        raise HTTPException(500, f"访问令牌配置文件写入失败：{e.strerror or e}")
-    if auth.enabled():
-        logs.add("success", "访问令牌设置已更新",
-                 f"验证已启用，来源 {auth.source()}，令牌长度 {len(token) if token else '沿用'}")
-    else:
-        logs.add("warn", "访问令牌验证已停用", "面板现在对任何能访问端口的人开放")
-    return {"ok": True, "enabled": auth.enabled(), "source": auth.source(),
-            "path": str(auth.settings_path())}
-
-
-@app.post("/api/panel-password")
-async def change_panel_password(payload: dict = Body(...)):  # noqa: B008
-    """兼容旧接口：修改密码等价于启用访问令牌并写入新值。"""
-    old = str(payload.get("old_password") or "")
-    new = str(payload.get("new_password") or "").strip()
-    if not auth.verify(old):
-        raise HTTPException(403, "当前密码不正确")
-    if not (8 <= len(new) <= 200):
-        raise HTTPException(400, "新密码长度需要 8–200 位")
-    if old and new == old:
-        raise HTTPException(400, "新密码不能和当前密码相同")
-    try:
-        auth.set_password(new)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except OSError as e:
-        raise HTTPException(500, f"密码文件写入失败：{e.strerror or e}")
-    logs.add("success", "访问令牌已更新", "通过旧版密码接口修改")
-    return {"ok": True, "source": auth.source()}
 
 
 @app.post("/api/setup")

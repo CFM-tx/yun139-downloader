@@ -46,34 +46,118 @@ function setTheme(theme) {
   applyTheme(theme);
 }
 
-function panelKey() { return localStorage.getItem('panelKey') || ''; }
+// ---------------- 登录（账号密码） ----------------
+// 面板只有「账号 + 密码登录」这一条入口：登录后由服务端下发 HttpOnly cookie，
+// 前端不再保存任何令牌，也不再支持把口令拼在链接或请求头里。
+let loginPending = false;
 
-let authGate = null;
-function askPanelKey() {
-  if (authGate) return authGate;
-  authGate = new Promise(resolve => {
-    const k = prompt('访问令牌（设置里的访问令牌验证）');
-    if (k) localStorage.setItem('panelKey', k);
-    resolve(k || '');
-  }).finally(() => { authGate = null; });
-  return authGate;
+function showLogin(message, tone) {
+  const gate = $('loginGate');
+  if (!gate) return;
+  gate.hidden = false;
+  document.body.classList.add('locked');
+  const err = $('loginError');
+  if (message) {
+    err.textContent = message;
+    err.hidden = false;
+    err.classList.toggle('info', tone === 'info');
+  } else {
+    err.hidden = true;
+    err.textContent = '';
+    err.classList.remove('info');
+  }
+  const user = $('loginUser');
+  if (user && !user.value) user.value = 'admin';
+  try { $('loginPass').focus(); } catch (e) { /* 焦点拿不到不影响输入 */ }
+}
+
+function hideLogin() {
+  const gate = $('loginGate');
+  if (gate) gate.hidden = true;
+  document.body.classList.remove('locked');
+}
+
+async function toggleForgotBox() {
+  const box = $('forgotBox');
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.textContent = '正在读取重置方式…';
+  box.hidden = false;
+  try {
+    const r = await fetch('/api/reset-help', {credentials: 'same-origin'});
+    const d = await r.json();
+    const ol = document.createElement('ol');
+    (d.steps || []).forEach(txt => {
+      const li = document.createElement('li');
+      li.textContent = String(txt).replace(/^\d+\.\s*/, '');
+      ol.appendChild(li);
+    });
+    box.textContent = '';
+    box.appendChild(ol);
+    if (d.note) {
+      const note = document.createElement('div');
+      note.className = 'lh-note';
+      note.textContent = d.note;
+      box.appendChild(note);
+    }
+  } catch (e) {
+    box.textContent = '读取失败：' + (e.message || '网络异常');
+  }
+}
+
+async function submitLogin(ev) {
+  if (ev) ev.preventDefault();
+  if (loginPending) return;
+  const user = ($('loginUser').value || '').trim();
+  const pass = $('loginPass').value || '';
+  const err = $('loginError');
+  const btn = $('loginSubmit');
+  if (!user || !pass) {
+    err.textContent = '账号和密码都要填';
+    err.hidden = false;
+    return;
+  }
+  loginPending = true;
+  if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: user, password: pass}),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+    err.hidden = true;
+    $('loginPass').value = '';
+    hideLogin();
+    await boot();
+  } catch (e) {
+    err.textContent = e.message || '登录失败';
+    err.hidden = false;
+    $('loginPass').select();
+  } finally {
+    loginPending = false;
+    if (btn) { btn.disabled = false; btn.textContent = '登录'; }
+  }
 }
 
 async function api(path, opts = {}) {
   const headers = Object.assign({'Content-Type': 'application/json'}, opts.headers || {});
-  const key = panelKey();
-  if (key) headers['X-Panel-Key'] = key;
   let r;
   try {
-    r = await fetch('/api' + path, Object.assign({}, opts, {headers}));
+    r = await fetch('/api' + path, Object.assign({}, opts, {headers, credentials: 'same-origin'}));
   } catch (e) {
     throw new Error('网络请求失败，面板服务是否在运行？');
   }
-  if (r.status === 401 && !opts._retry) {
-    const k = await askPanelKey();
-    if (k) return api(path, Object.assign({}, opts, {_retry: true}));
-  }
   const body = await r.json().catch(() => ({}));
+  if (r.status === 401) {
+    const code = body.code || '';
+    if (code === 'login_required') {
+      showLogin('登录已失效，请重新输入密码');
+      throw new Error('请先登录');
+    }
+    throw new Error(body.detail || '没有权限');
+  }
   if (!r.ok) throw new Error(body.detail || body.message || ('HTTP ' + r.status));
   return body;
 }
@@ -171,10 +255,7 @@ async function loadConfig() {
   $('cfgUser').value = S.cfg.username || '';
   if (S.cfg.authorization_set) selectMode('authorization');
   else if (S.cfg.mail_cookies_set) selectMode('cookies');
-  const warn = $('warnBanner');
-  if (warn && S.cfg.access_token_enabled === false && !sessionStorage.getItem('warnDismissed')) warn.hidden = false;
   $('destPath').textContent = S.cfg.download_root || '/downloads';
-  $('tokenPath').textContent = S.cfg.access_token_path || '/data/access_token_settings.json';
   try { await loadMounts(); } catch (e) { /* 挂载点读不到不影响其它设置展示 */ }
 }
 
@@ -575,7 +656,7 @@ function menuAction(kind) {
   if (kind === 'appearance') { openAppearance(); return; }
   if (kind === 'download') { openSettings(); return; }
   if (kind === 'sync') { openSyncDefaults(); return; }
-  if (kind === 'token') { openToken(); return; }
+  if (kind === 'account') { openPanelAccount(); return; }
   if (kind === 'update') { openUpdate(); return; }
   if (kind === 'logs') { openLogs(); return; }
   if (kind === 'support') { openInfo(kind); return; }
@@ -619,48 +700,44 @@ async function saveSettings() {
   } catch (e) { toast(e.message, true); }
 }
 
-// ---------------- 访问令牌 ----------------
-function syncTokenUI() {
-  const on = $('tokenEnabled').checked;
-  const was = !!S.cfg.access_token_enabled;
-  $('tokenCurrentField').hidden = !was;
-  $('tokenLabel').textContent = on ? '新访问令牌（可选）' : '访问令牌（停用后保留）';
-  $('tokenValue').placeholder = on ? '留空表示沿用当前令牌' : '至少 8 位';
-  $('tokenStateHint').textContent = on
-    ? '验证已启用。修改令牌或关闭验证时需要填写当前令牌。'
-    : '关闭后，页面访问者均可操作下载器。仅限可信局域网使用；重新启用会沿用已有令牌。';
-  $('tokenHint').textContent = on
-    ? '只有填写新令牌并验证当前令牌后才会替换。'
-    : '启用后浏览器会保存令牌，之后每次请求自动携带。';
-}
-
-async function openToken() {
+// ---------------- 面板账号密码 ----------------
+async function openPanelAccount() {
   closeSettings();
-  $('tokenModal').classList.add('show');
+  $('panelAccountModal').classList.add('show');
   try { await loadConfig(); } catch (e) { toast(e.message, true); }
-  $('tokenEnabled').checked = !!S.cfg.access_token_enabled;
-  syncTokenUI();
-  $('tokenCurrent').value = '';
-  $('tokenValue').value = '';
+  $('accountName').textContent = S.cfg.panel_username || 'admin';
+  const n = Number(S.cfg.panel_sessions || 0);
+  $('accountSessions').textContent = n > 1
+    ? `当前有 ${n} 个登录会话；改密码后其余会话会立即失效。`
+    : '面板只接受账号密码登录，同一账号可在手机和电脑同时登录。';
+  $('pwOld').value = '';
+  $('pwNew').value = '';
+  $('pwConfirm').value = '';
 }
-function closeToken() { $('tokenModal').classList.remove('show'); }
+function closePanelAccount() { $('panelAccountModal').classList.remove('show'); }
 
-async function saveToken() {
-  const enabled = $('tokenEnabled').checked;
-  const current = $('tokenCurrent').value;
-  const token = $('tokenValue').value.trim();
-  if (enabled && !token && !S.cfg.access_token_enabled) { toast('启用验证需要设置访问令牌', true); return; }
-  if (token && token.length < 8) { toast('访问令牌至少 8 位', true); return; }
+async function savePanelPassword() {
+  const old = $('pwOld').value;
+  const pw = $('pwNew').value;
+  const confirm = $('pwConfirm').value;
+  if (!old) { toast('先填当前密码', true); return; }
+  if (pw.length < 8) { toast('新密码至少 8 位', true); return; }
+  if (pw !== confirm) { toast('两次输入的新密码不一致', true); return; }
   try {
-    const r = await api('/access-token', {method: 'POST', body: JSON.stringify({
-      enabled, token, current_token: current,
+    const r = await api('/panel-password', {method: 'POST', body: JSON.stringify({
+      old_password: old, new_password: pw, confirm_password: confirm,
     })});
-    if (enabled && token) localStorage.setItem('panelKey', token);
-    if (!enabled) toast('访问令牌验证已关闭');
-    else toast('访问令牌设置已更新');
-    closeToken();
-    await loadConfig();
+    toast(r.kicked ? `密码已更新，其它 ${r.kicked} 个会话已退出` : '密码已更新');
+    closePanelAccount();
   } catch (e) { toast(e.message, true); }
+}
+
+async function panelLogout() {
+  try { await api('/logout', {method: 'POST', body: '{}' }); } catch (e) { /* 会话已失效也要回到登录页 */ }
+  closePanelAccount();
+  $('loginPass').value = '';
+  S.loggedIn = false;   // 定时器回调都有这个闸门，退出后自然停摆
+  showLogin('已退出登录', 'info');
 }
 
 // ---------------- account ----------------
@@ -704,7 +781,7 @@ function renderAccount(err) {
     $('acctSpaceText').textContent = '—';
     $('acctSpaceBar').style.width = '0';
   }
-  $('pwWarn').hidden = S.cfg.access_token_enabled !== false;
+  $('pwWarn').hidden = true;
 }
 
 function openAccount() {
@@ -1793,10 +1870,10 @@ async function clearLogs() {
 
 async function downloadDiagnostics() {
   try {
-    let r = await fetch('/api/diagnostics.zip', {headers: {'X-Panel-Key': panelKey()}});
+    const r = await fetch('/api/diagnostics.zip', {credentials: 'same-origin'});
     if (r.status === 401) {
-      const k = await askPanelKey();
-      if (k) r = await fetch('/api/diagnostics.zip', {headers: {'X-Panel-Key': panelKey()}});
+      showLogin('登录已失效，请重新输入密码');
+      throw new Error('请先登录');
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const blob = await r.blob();
@@ -1919,7 +1996,7 @@ document.addEventListener('click', e => {
   if (e.target.classList.contains('modal')) {
     if (e.target.id === 'accountModal') closeAccount();
     if (e.target.id === 'settingsModal') closeSettings();
-    if (e.target.id === 'tokenModal') closeToken();
+    if (e.target.id === 'panelAccountModal') closePanelAccount();
     if (e.target.id === 'logsModal') closeLogs();
     if (e.target.id === 'syncModal') { closeSyncModal(); }
     if (e.target.id === 'askModal') { settleAsk(false); }
@@ -1928,7 +2005,9 @@ document.addEventListener('click', e => {
     if (e.target.id === 'infoModal') $('infoModal').classList.remove('show');
     return;
   }
-  const t = e.target.closest('button, .nm, b');
+  // 先找按钮：菜单项/卡片里的 <b>、<small> 是文字，必须冒泡到外层 button 才算命中，
+  // 否则点到文字就没反应（只对不在按钮里的 <b> 单独兜底）
+  const t = e.target.closest('button, .nm') || e.target.closest('b');
   if (!t) return;
   if (t.id === 'syncMoreDirs') { loadSyncDirs(S.syncDirId || 'root', true); return; }
   if (t.dataset.syncLog) {
@@ -1953,8 +2032,8 @@ document.addEventListener('click', e => {
   }
   if (t.dataset.tab) { switchTab(t.dataset.tab); return; }
   if (t.dataset.dismiss) {
-    $(t.dataset.dismiss).hidden = true;
-    sessionStorage.setItem('warnDismissed', '1');
+    const box = $(t.dataset.dismiss);
+    if (box) box.hidden = true;
     return;
   }
   if (t.dataset.close) {
@@ -1969,9 +2048,11 @@ document.addEventListener('click', e => {
   if (t.id === 'syncDefaultsSave') { saveSyncDefaults(); return; }
   if (t.id === 'manageSyncBtn') { $('syncDefaultsModal').classList.remove('show'); switchTab('sync'); return; }
   if (t.id === 'settingsSave') { saveSettings(); return; }
-  if (t.id === 'openTokenBtn') { openToken(); return; }
+  if (t.id === 'forgotBtn') { toggleForgotBox(); return; }
+  if (t.id === 'openAccountBtn') { openPanelAccount(); return; }
   if (t.id === 'openLogsBtn' || t.id === 'logsBtn') { openLogs(); return; }
-  if (t.id === 'tokenSave') { saveToken(); return; }
+  if (t.id === 'pwSave') { savePanelPassword(); return; }
+  if (t.id === 'logoutBtn') { panelLogout(); return; }
   if (t.id === 'refreshLogs') { loadLogs().then(() => toast('日志已刷新')); return; }
   if (t.id === 'clearLogs') { clearLogs(); return; }
   if (t.id === 'downloadDiag') { downloadDiagnostics(); return; }
@@ -2025,13 +2106,13 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'logLevel') loadLogs();
-  if (e.target.id === 'tokenEnabled') syncTokenUI();
+
   if (e.target.id === 'prefDefaultTab') saveUiPrefs({defaultTab: e.target.value});
 });
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    closeSettingsMenu(); closeSettings(); closeToken(); closeLogs(); closeAccount();
+    closeSettingsMenu(); closeSettings(); closePanelAccount(); closeLogs(); closeAccount();
     if ($('askModal').classList.contains('show')) { settleAsk(false); }
     if ($('syncModal').classList.contains('show')) { closeSyncModal(); } else {
       $('syncModal').classList.remove('show');
@@ -2041,6 +2122,56 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.target.id === 'shareLink' || e.target.id === 'sharePwd')) addShare();
 });
 
+S.loggedIn = false;
+
+async function boot() {
+  await loadVersion();
+  silentUpdateCheck();
+  try { await loadConfig(); } catch (e) { toast(e.message, true); }
+  await checkDownloadFallback();
+  await refreshStatus();
+  await loadAccount();
+  try { await browse('root'); } catch (e) { /* 未登录时由登录页接管 */ }
+  await loadTasks();
+  const urlTab = new URLSearchParams(location.search).get('tab');
+  const tab = urlTab || S.prefs.defaultTab;
+  if (tab && ['browse', 'tasks', 'sync', 'speed', 'share'].includes(tab)) switchTab(tab, false);
+}
+
+function startTimers() {
+  setInterval(() => {
+    if (document.hidden || !S.loggedIn) return;
+    refreshStatus();
+    loadAccount();
+  }, 20000);
+  setInterval(() => {
+    if (document.hidden || !S.loggedIn) return;
+    // 任务列表只在「下载任务 / 速度」页高频刷新；停在文件、同步、分享页时降频，
+    // 避免 NAS 上长时间挂着一个页面就每 2.5 秒打一次任务接口
+    if (S.tab === 'tasks' || S.tab === 'speed') loadTasks();
+  }, 2500);
+  setInterval(() => {
+    if (!document.hidden && S.loggedIn && S.tab !== 'tasks' && S.tab !== 'speed') loadTasks();
+  }, 15000);
+  setInterval(() => {
+    if (document.hidden || !S.loggedIn || S.tab !== 'speed') return;
+    pushHistory();
+    updateSpeed();
+    drawChart();
+  }, 2000);
+  setInterval(() => {
+    if (!document.hidden && S.loggedIn && S.tab === 'sync') loadSyncs();
+  }, 8000);
+  // 同步正在跑时加密刷新，让扫描进度/下载计数能看到变化
+  setInterval(() => {
+    if (document.hidden || !S.loggedIn || S.tab !== 'sync') return;
+    if ((S.syncs || []).some(x => x.status === 'syncing')) loadSyncs();
+  }, 1500);
+  setInterval(() => {
+    if (!document.hidden && S.loggedIn && S.tab === 'share') loadShares();
+  }, 15000);
+}
+
 (async function init() {
   applyTheme(S.prefs.theme);
   if (window.matchMedia) {
@@ -2048,46 +2179,21 @@ document.addEventListener('keydown', e => {
       if (S.prefs.theme === 'auto') applyTheme('auto');
     });
   }
-  await loadVersion();
-  silentUpdateCheck();
-  try { await loadConfig(); } catch (e) { toast(e.message, true); }
-  await checkDownloadFallback();
-  await refreshStatus();
-  await loadAccount();
-  try { await browse('root'); } catch (e) { /* 未登录时由 status 提示 */ }
-  await loadTasks();
-  const urlTab = new URLSearchParams(location.search).get('tab');
-  const tab = urlTab || S.prefs.defaultTab;
-  if (tab && ['browse', 'tasks', 'sync', 'speed', 'share'].includes(tab)) switchTab(tab, false);
-  setInterval(() => {
-    if (document.hidden) return;
-    refreshStatus();
-    loadAccount();
-  }, 20000);
-  setInterval(() => {
-    if (document.hidden) return;
-    // 任务列表只在「下载任务 / 速度」页高频刷新；停在文件、同步、分享页时降频，
-    // 避免 NAS 上长时间挂着一个页面就每 2.5 秒打一次任务接口
-    if (S.tab === 'tasks' || S.tab === 'speed') loadTasks();
-  }, 2500);
-  setInterval(() => {
-    if (!document.hidden && S.tab !== 'tasks' && S.tab !== 'speed') loadTasks();
-  }, 15000);
-  setInterval(() => {
-    if (document.hidden || S.tab !== 'speed') return;
-    pushHistory();
-    updateSpeed();
-    drawChart();
-  }, 2000);
-  setInterval(() => {
-    if (!document.hidden && S.tab === 'sync') loadSyncs();
-  }, 8000);
-  // 同步正在跑时加密刷新，让扫描进度/下载计数能看到变化
-  setInterval(() => {
-    if (document.hidden || S.tab !== 'sync') return;
-    if ((S.syncs || []).some(x => x.status === 'syncing')) loadSyncs();
-  }, 1500);
-  setInterval(() => {
-    if (!document.hidden && S.tab === 'share') loadShares();
-  }, 15000);
+  const form = $('loginForm');
+  if (form) form.addEventListener('submit', submitLogin);
+  let authed = false;
+  try {
+    // 只查登录状态：未登录时页面直接躺在登录层上，不先请求一堆会 401 的接口
+    const r = await fetch('/api/session', {credentials: 'same-origin'});
+    const st = await r.json().catch(() => ({}));
+    authed = !!st.authenticated;
+    if (st.username && $('loginUser')) $('loginUser').value = st.username;
+    if (!st.account_ready) showLogin('面板账号文件不可用，请看应用日志');
+    else if (authed) { hideLogin(); S.loggedIn = true; await boot(); }
+    else showLogin('');
+  } catch (e) {
+    showLogin('连不上面板服务，请稍后重试');
+    S.loggedIn = false;
+  }
+  startTimers();
 })();

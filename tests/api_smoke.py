@@ -80,7 +80,10 @@ assert y.Yun139Client.normalize_mail_cookies(
 assert y.Yun139Client.normalize_mail_cookies("Os_Sso_Sid=a; RMKEY=b; other=1") == "Os_Sso_Sid=a; RMKEY=b; other=1"
 print("[OK] 登录 URL 可还原 Cookie")
 
-with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
+with TestClient(app) as c:
+    r = c.post("/api/login", json={"username": "admin",
+                                   "password": os.environ["PANEL_PASSWORD"]})
+    assert r.status_code == 200, r.text
     r = c.get("/api/config")
     assert r.status_code == 200, r.text
     cfg = r.json()
@@ -88,7 +91,9 @@ with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     assert cfg["reserve_gb"] == 1
     assert cfg["speed_limit_mbps"] == 0
     assert cfg["retry_count"] == 3 and cfg["retry_interval"] == 30
-    assert cfg["access_token_enabled"] is True  # 测试显式带了令牌
+    assert cfg["panel_username"] == "admin" and cfg["panel_sessions"] >= 1
+    assert "access_token_enabled" not in cfg, "旧的口令开关已经移除"
+    assert "x-panel-key" not in json.dumps(cfg).lower()
     assert cfg["sync_interval_min"] == 60 and cfg["sync_max_per_run"] == 50
     assert cfg["sync_local_dir"] == "139同步"
     print("[OK] GET /api/config（下载 / 同步默认字段）")

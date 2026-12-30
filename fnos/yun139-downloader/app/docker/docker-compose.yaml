@@ -1,7 +1,7 @@
 services:
   yun139-downloader:
     # 版本号要和 manifest 的 version 一致；升级时两处一起改
-    image: ghcr.io/cfm-tx/yun139-downloader:1.1.1
+    image: ghcr.io/cfm-tx/yun139-downloader:1.2.0
     container_name: yun139-downloader
     restart: unless-stopped
     ports:
