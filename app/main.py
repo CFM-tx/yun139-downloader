@@ -306,7 +306,9 @@ async def session_state(request: Request):
     sid = request.cookies.get(auth.SESSION_COOKIE) or ""
     ok = auth.session_valid(sid)
     return {"authenticated": ok, "username": auth.username() if ok else "",
-            "account_ready": auth.enabled(), "version": __version__}
+            "account_ready": auth.enabled(), "version": __version__,
+            # 初始明文还在，说明用户还没改过密码：登录页才提示去看这个文件
+            "initial_password_pending": auth.password_file().exists()}
 
 
 @app.get("/api/reset-help")

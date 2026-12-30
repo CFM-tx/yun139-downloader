@@ -186,4 +186,36 @@ with TestClient(app) as c:
     assert login(c, "Reset-ByCLI-2026").status_code == 200
     print("[OK] 冷却记录清掉后可正常登录")
 
+# ---------- 登录页状态：初始密码提示与写死版本号 ----------
+STATIC = ROOT / "app" / "static"
+html = (STATIC / "index.html").read_text("utf-8")
+import re as _re
+_hard = _re.findall(r'id="(verBadge|menuVer|footVer)">v\d', html)
+assert not _hard, f"这些版本号不该写死在 HTML 里，{_hard}"
+print("[OK] 页面不写死版本号，交由 /api/version 填充")
+
+authmod._loaded = False
+authmod._state["account"] = None
+authmod._fails.clear()
+authmod.init()
+with TestClient(app) as c:
+    st = c.get("/api/session").json()
+    assert st["initial_password_pending"] is True, st
+    assert st["authenticated"] is False
+    print("[OK] 未改密码时提示仍在初始密码文件上")
+
+    authmod.reset_account()          # 回到「刚部署、还没改过密码」的状态
+    init_pw = authmod.fresh_password()
+    assert init_pw, "重置后应有一份初始明文"
+    assert c.get("/api/session").json()["initial_password_pending"] is True
+    assert login(c, init_pw).status_code == 200
+    r = c.post("/api/panel-password", json={
+        "old_password": init_pw,
+        "new_password": "Pending-Flag-2026z", "confirm_password": "Pending-Flag-2026z"})
+    assert r.status_code == 200, r.text
+    assert not authmod.password_file().exists(), "改密后明文文件必须删除"
+    st = c.get("/api/session").json()
+    assert st["initial_password_pending"] is False, st
+    print("[OK] 改密后状态翻转，登录页不再指出去看已删除的文件")
+
 print("\n面板登录测试全部通过")

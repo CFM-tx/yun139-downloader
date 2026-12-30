@@ -69,6 +69,31 @@ function showLogin(message, tone) {
   const user = $('loginUser');
   if (user && !user.value) user.value = 'admin';
   try { $('loginPass').focus(); } catch (e) { /* 焦点拿不到不影响输入 */ }
+  applyLoginHints();
+}
+
+// 登录页底部的提示只在「还没改过密码」时指向 panel_password.txt，
+// 改过密码后那个文件已被删除，再提示去看会把人指到空处。
+async function applyLoginHints() {
+  const foot = $('loginFoot');
+  const pass = $('loginPass');
+  if (!foot) return;
+  let pending = true;
+  try {
+    const s = await api('/session');
+    pending = !s || s.initial_password_pending !== false;
+  } catch (e) { /* 拿不到状态就保守显示首次部署提示 */ }
+  if (pending) {
+    foot.textContent = '首次部署的初始密码在文件管理中的 ';
+    const code = document.createElement('code');
+    code.textContent = 'data/panel_password.txt';
+    foot.appendChild(code);
+    foot.appendChild(document.createTextNode('，登录后请改掉。'));
+    if (pass) pass.placeholder = '首次登录看 data/panel_password.txt';
+  } else {
+    foot.textContent = '密码已在你手上：忘记就点上面的「忘记密码？」按提示重置。';
+    if (pass) pass.placeholder = '请输入密码';
+  }
 }
 
 function hideLogin() {
