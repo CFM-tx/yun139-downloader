@@ -197,6 +197,7 @@ async function loadMounts() {
   try {
     const data = await api('/mounts');
     S.mounts = data.mounts || [];
+    renderStorage(data.storage);
   } catch (e) { S.mounts = []; }
   const current = ($('cfgDownload').value || '').trim();
   sel.innerHTML = '';
@@ -238,6 +239,49 @@ function toggleCustomDir() {
   input.classList.toggle('is-hidden', !custom);
   if (!custom && sel.value) input.value = sel.value;
   return custom;
+}
+
+function renderStorage(storage) {
+  const box = $('storageCheck');
+  const rows = $('storageRows');
+  if (!box || !rows) return;
+  const items = (storage && storage.items) || [];
+  if (!items.length) { box.hidden = true; rows.innerHTML = ''; return; }
+  box.hidden = false;
+  rows.innerHTML = items.map(it => {
+    const state = it.mounted === false ? '<span class="s-bad">未挂载</span>'
+      : it.writable ? '<span class="s-ok">可写</span>' : '<span class="s-bad">只读</span>';
+    const free = it.free_gb == null ? '' : `剩余 ${it.free_gb}GB`;
+    const src = it.share_path || it.mount_source || '—';
+    const meta = [free, it.fstype].filter(Boolean).join(' · ');
+    let hint = '';
+    if (it.mounted === false) {
+      hint = `<span class="s-hint">${esc(it.hint || '')}</span>`;
+    } else if (!it.writable) {
+      hint = `<span class="s-hint">${esc(it.write_error || '')}${it.hint ? '｜' + esc(it.hint) : ''}</span>`;
+    }
+    return `<div class="storage-row">
+      <span class="s-path">${esc(it.path)}</span>${state}
+      <span class="s-meta">来源 ${esc(src)}${meta ? ' · ' + esc(meta) : ''}</span>${hint}
+    </div>`;
+  }).join('');
+}
+
+async function checkStorage(force) {
+  const btn = $('storageRecheck');
+  if (btn) btn.disabled = true;
+  try {
+    const st = await api('/storage');
+    renderStorage(st);
+    if (force) {
+      const bad = (st.items || []).filter(i => i.mounted !== false && !i.writable);
+      toast(bad.length ? `${bad.map(i => i.path).join('、')} 不能写，看下方原因` : '所有下载落点都可写', !!bad.length);
+    }
+  } catch (e) {
+    if (force) toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderDownloadHint() {
@@ -790,11 +834,13 @@ function gotoCrumb(i) {
 function renderFiles() {
   const tbody = $('fileBody');
   const q = S.filter.trim().toLowerCase();
+  const onlyMissing = !!($('onlyMissing') && $('onlyMissing').checked);
   const list = S.items.map((it, i) => ({it, i}))
-    .filter(({it}) => !q || String(it.name).toLowerCase().includes(q));
+    .filter(({it}) => !q || String(it.name).toLowerCase().includes(q))
+    .filter(({it}) => !onlyMissing || it.local !== 'done');
   if (!list.length) {
     tbody.innerHTML = '<tr><td colspan="4" class="empty">' +
-      (S.items.length ? '没有匹配的文件' : '这个目录是空的') + '</td></tr>';
+      (S.items.length ? (onlyMissing ? '这个目录里的文件本地都已经有了' : '没有匹配的文件') : '这个目录是空的') + '</td></tr>';
     return;
   }
   tbody.innerHTML = list.map(({it, i}) => {
@@ -803,10 +849,16 @@ function renderFiles() {
     const act = dir
       ? '<button class="btn-view" type="button" data-enter="' + i + '">进入</button>'
       : '<button class="btn-dl" type="button" data-dl="' + i + '">下载</button>';
+    // 本地已有：同名同大小=已完成；同名不同大小=本地有另一份
+    const tag = dir ? '' : it.local === 'done'
+      ? '<span class="local-tag done" title="下载目录里已有同名同大小的文件">已在本地</span>'
+      : it.local === 'partial'
+        ? '<span class="local-tag partial" title="下载目录里有同名文件，但大小不同">本地有同名</span>' : '';
     return '<tr>' +
       '<td><div class="fname">' +
         '<span class="fico ' + (dir ? 'dir' : 'file') + '">' + (dir ? ICON.folder : ICON.file) + '</span>' +
         '<span class="nm ' + (dir ? 'dir' : '') + '" data-enter="' + i + '" title="' + esc(it.name) + '">' + esc(it.name) + '</span>' +
+        tag +
       '</div></td>' +
       '<td class="cell-muted">' + size + '</td>' +
       '<td class="cell-muted">' + fmtTime(it.modified) + '</td>' +
@@ -860,6 +912,12 @@ function renderTasks() {
   if (count) { count.hidden = !active; count.textContent = active; }
   $('taskSummary').textContent = S.tasks.length
     ? `共 ${S.tasks.length} 个任务，${active} 个未完成` : '暂无任务';
+  const failedCount = S.tasks.filter(t => t.status === 'failed').length;
+  const rf = $('retryFailed');
+  if (rf) {
+    rf.hidden = !failedCount;
+    rf.textContent = failedCount ? `重试失败（${failedCount}）` : '重试失败';
+  }
   if (!S.tasks.length) {
     body.innerHTML = '<div class="empty">还没有任务，去网盘文件里挑一个下载。</div>';
     return;
@@ -928,6 +986,14 @@ async function clearFinished() {
   if (!S.tasks.some(t => ['completed', 'canceled', 'skipped'].includes(t.status))) return;
   try { await api('/tasks/clear-finished', {method: 'POST'}); await loadTasks(); }
   catch (e) { toast(e.message, true); }
+}
+
+async function retryFailed() {
+  try {
+    const r = await api('/tasks/retry-failed', {method: 'POST'});
+    toast(r.retried ? `${r.retried} 个失败任务已重新排队` : '没有需要重试的任务');
+    await loadTasks();
+  } catch (e) { toast(e.message, true); }
 }
 
 // ---------------- sync ----------------
@@ -1917,6 +1983,8 @@ document.addEventListener('click', e => {
   if (t.id === 'refreshTasks') { loadTasks().then(() => toast('任务已刷新')); return; }
   if (t.id === 'refreshSpeed') { loadTasks().then(drawChart); return; }
   if (t.id === 'clearFinished') { clearFinished(); return; }
+  if (t.id === 'retryFailed') { retryFailed(); return; }
+  if (t.id === 'storageRecheck') { checkStorage(true); return; }
   if (t.id === 'newSyncBtn') { openSyncModal(null); return; }
   if (t.id === 'refreshSyncs') { loadSyncs().then(() => toast('同步任务已刷新')); return; }
   if (t.id === 'syncSave') { saveSync(); return; }
@@ -1945,6 +2013,9 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'searchInput') {
     S.filter = e.target.value;
+    renderFiles();
+  }
+  if (e.target.id === 'onlyMissing') {
     renderFiles();
   }
   if (e.target.id === 'logSearch') {

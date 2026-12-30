@@ -143,6 +143,9 @@
         </div>
         <span class="crumb" id="crumb"></span>
         <div class="spacer"></div>
+        <label class="local-filter" title="只显示本地还没有的文件">
+          <input type="checkbox" id="onlyMissing"> 只看未下载
+        </label>
         <span id="diskHint">磁盘剩余 —</span>
       </div>
       <div class="card-bd tight">
@@ -165,6 +168,7 @@
           <div class="sub">总速度：<span id="taskSpeed">—</span> · <span id="taskSummary">暂无任务</span></div>
         </div>
         <div class="spacer"></div>
+        <button class="ghost sm" type="button" id="retryFailed" hidden>重试失败</button>
         <button class="ghost sm" type="button" id="clearFinished">清空已完成</button>
         <button class="icon" type="button" id="refreshTasks" title="刷新">
           <svg viewBox="0 0 24 24" fill="none" stroke="#667085" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 1-2.3-5.7"/><path d="M20 4v7h-7"/></svg>
@@ -332,6 +336,14 @@
         </select>
         <input type="text" id="cfgDownload" class="is-hidden" placeholder="/downloads" aria-label="自定义下载目录">
         <div class="hint" id="cfgDownloadHint">容器内路径，需要和 compose 的挂载对应。</div>
+        <div class="storage-check" id="storageCheck" hidden>
+          <div class="storage-hd">
+            <b>目录体检</b>
+            <button class="ghost sm" type="button" id="storageRecheck">重新检测</button>
+          </div>
+          <div id="storageRows"></div>
+          <div class="hint">检测会写一个临时文件再删除，只读目录会直接说明原因。</div>
+        </div>
       </div>
       <div class="set-grid">
         <div class="field">

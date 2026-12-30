@@ -100,6 +100,19 @@ with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     assert all({"path", "writable", "free_gb"} <= set(x) for x in mounts["mounts"]), mounts
     print("[OK] GET /api/mounts 可列挂载点，数量:", len(mounts["mounts"]))
 
+    # 下载落点体检：面板「目录体检」用的就是这份数据
+    assert "storage" in mounts, mounts.keys()
+    assert [i["path"] for i in mounts["storage"]["items"]] == ["/downloads", "/downloads2"]
+    assert all(i.get("hint") for i in mounts["storage"]["items"]), mounts["storage"]
+    r = c.get("/api/storage")
+    assert r.status_code == 200 and len(r.json()["items"]) == 2, r.text
+    print("[OK] GET /api/storage 落点体检（含只读原因与修法）")
+
+    # 批量重试：当前没有失败任务时如实返回 0
+    r = c.post("/api/tasks/retry-failed")
+    assert r.status_code == 200 and r.json()["retried"] == 0, r.text
+    print("[OK] POST /api/tasks/retry-failed 空队列时不报错")
+
     # 宿主路径在容器内不存在 → 必须报「不存在」，不能再伪装成权限问题
     # 测试机没有 /downloads，先把落点指到临时目录，避免自动回退把断言带偏
     r = c.post("/api/config", json={"download_root": str(tmp / "dl")})
@@ -177,6 +190,12 @@ with TestClient(app, headers={"x-panel-key": "test-token-1234"}) as c:
     assert done and t["status"] == "completed", t
     assert Path(t["dest"]).stat().st_size == src.stat().st_size
     print("[OK] 任务完成并落盘:", t["dest"])
+
+    # 下完再看网盘列表：同名同大小的文件应标成「已在本地」
+    jl = c.get("/api/browse?id=root").json()
+    mv = [i for i in jl["items"] if i["name"] == "movie.bin"][0]
+    assert mv.get("local") == "done", mv
+    print("[OK] 浏览列表标出已在本地:", mv["name"], mv.get("local_size"))
 
     r = c.post("/api/setup", json={"mode": "authorization", "authorization": "Basic not-a-token"})
     assert r.status_code == 400 and r.json().get("ok") is False, r.text

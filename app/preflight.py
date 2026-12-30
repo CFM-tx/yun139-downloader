@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -85,6 +86,79 @@ def _authorized_paths() -> list[str]:
     return [p.strip() for p in raw.split(":") if p.strip().startswith("/")]
 
 
+def _mount_details(text: str) -> dict[str, dict]:
+    """挂载点 → 宿主机上的真实来源与文件系统类型。
+
+    mountinfo 一行形如：
+      36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext4 /dev/sdb1 rw
+    分隔符 `-` 之后是 fstype 与 source。共享目录在这里能看到它到底指向
+    `/vol1/@appshare/...` 还是被 docker 自动建出来的空目录——排查只读时最有用。
+    """
+    out: dict[str, dict] = {}
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if len(parts) < 6 or "-" not in parts:
+            continue
+        path = _unescape_mountinfo(parts[4])
+        idx = parts.index("-")
+        rest = parts[idx + 1:]
+        if not rest:
+            continue
+        # rest[0]=fstype，rest[1]=设备/来源。fuse 类挂载这里是 "trimfs" 这种名字，
+        # bind 挂载才是宿主路径；偶尔路径会落在 super options 的第一个位置。
+        src = _unescape_mountinfo(rest[1]) if len(rest) > 1 else ""
+        if len(rest) > 2 and rest[2].startswith("/") and not src.startswith("/"):
+            src = _unescape_mountinfo(rest[2])
+        out.setdefault(path, {"fstype": rest[0], "mount_source": src,
+                              "mount_root": _unescape_mountinfo(parts[3])})
+    return out
+
+
+def write_block_reason(path: str) -> str:
+    """目录写不进去的原因，用中文说清「谁能改」——只读多半是共享目录 ACL 没授给应用用户。"""
+    try:
+        fd, probe = tempfile.mkstemp(prefix=".probe-", dir=path)
+        os.close(fd)
+        os.unlink(probe)
+        return ""
+    except OSError as e:
+        code = e.errno
+        uid = f"{os.getuid()}:{os.getgid()}"
+        if code in (errno.EACCES, errno.EPERM):
+            return (f"应用用户（{uid}）对该目录没有写权限：共享目录的 ACL 没有授予应用用户。"
+                    "在「应用设置 → 下载位置」换到其它目录，或在飞牛文件管理里把该目录"
+                    f"的读写权限授予 uid {os.getuid()} 后重试。")
+        if code == errno.EROFS:
+            return "该目录所在的挂载是只读的（只读挂载或存储卷已降级为只读）。"
+        if code == errno.ENOSPC:
+            return "磁盘空间不足，探针文件都写不进去。"
+        if code == errno.ENOENT:
+            return "目录不存在或已被删除。"
+        return f"写入失败：{e.strerror or e}"
+    except Exception as e:  # noqa: BLE001 - 探针失败不该打挂接口
+        return f"写入探测异常：{e}"
+
+
+def _probe_writable(item: dict) -> dict:
+    """就地补 writable 与不可写原因（原因只在不可写时给，省得前端渲染噪声）。"""
+    reason = write_block_reason(item["path"])
+    item["writable"] = not reason
+    if reason:
+        item["write_error"] = reason
+    return item
+
+
+def _share_targets() -> dict[str, str]:
+    """平台告知的共享目录（TRIM_DATA_SHARE_PATHS，:` 分隔）按 basename 建索引。"""
+    raw = (os.environ.get("TRIM_DATA_SHARE_PATHS") or "").strip()
+    out: dict[str, str] = {}
+    for p in raw.split(":"):
+        p = p.strip()
+        if p.startswith("/"):
+            out.setdefault(p.rstrip("/").rsplit("/", 1)[-1], p)
+    return out
+
+
 def list_mounts() -> list[dict]:
     """列出容器里真正被挂进来的目录，并标出可写与剩余空间。
 
@@ -104,6 +178,8 @@ def list_mounts() -> list[dict]:
     system_roots = ("/", "/bin", "/boot", "/etc", "/lib", "/lib64", "/opt", "/root",
                     "/sbin", "/usr", "/var", "/runtime", "/sandboxdata")
     auth_map = _authorized_map()
+    details = _mount_details(text)
+    shares = _share_targets()
     items: list[dict] = []
     seen: set[str] = set()
     for line in text.splitlines():
@@ -137,13 +213,20 @@ def list_mounts() -> list[dict]:
             item["free_gb"] = round(shutil.disk_usage(path).free / (1024 ** 3), 1)
         except OSError:
             pass
-        try:
-            fd, tmp = tempfile.mkstemp(prefix=".probe-", dir=path)
-            os.close(fd)
-            os.unlink(tmp)
-            item["writable"] = True
-        except OSError:
-            item["writable"] = False
+        # 真实来源：宿主上的路径，排「只读」时先看它是不是被 docker 建成了 root 空目录
+        det = details.get(path) or {}
+        if det.get("mount_source"):
+            item["mount_source"] = det["mount_source"]
+        if det.get("fstype"):
+            item["fstype"] = det["fstype"]
+        if path in ("/downloads", "/downloads2"):
+            _probe_writable(item)
+            # 共享目录软链名与平台告知的目录对一下，能直接看出挂载的是哪个共享空间
+            name = "downloads" if path == "/downloads" else "downloads2"
+            if shares.get(name):
+                item["share_path"] = shares[name]
+        else:
+            _probe_writable(item)
         items.append(item)
 
     # 已经挂进容器的授权目录，它的宿主路径在容器里本来就不可见；再照原样列一遍
@@ -163,13 +246,7 @@ def list_mounts() -> list[dict]:
             item["free_gb"] = round(shutil.disk_usage(p).free / (1024 ** 3), 1)
         except OSError:
             pass
-        try:
-            fd, tmp = tempfile.mkstemp(prefix=".probe-", dir=p)
-            os.close(fd)
-            os.unlink(tmp)
-            item["writable"] = True
-        except OSError:
-            item["writable"] = False
+        _probe_writable(item)
         items.append(item)
 
     # /data 是应用自己的数据卷，放最前；其余按路径长度+字典序，/downloads、/downloads2 相邻
@@ -178,6 +255,41 @@ def list_mounts() -> list[dict]:
 
 
 FALLBACK_ORDER = ("/downloads", "/downloads2", "/data")
+
+
+def storage_health() -> dict:
+    """下载落点体检：每个落点挂的是什么、能不能写、不能写该去哪儿改。
+
+    面板「下载设置」直接渲染这份结果，用户不用再去 SSH 里 ls -l。
+    """
+    mounts = {m["path"]: m for m in list_mounts()}
+    shares = _share_targets()
+    out: dict = {"uid": _whoami(), "shares": shares, "items": []}
+    for path in ("/downloads", "/downloads2"):
+        m = mounts.get(path)
+        if not m:
+            out["items"].append({
+                "path": path, "mounted": False, "writable": False, "free_gb": None,
+                "mount_source": "", "share_path": "",
+                "hint": "没有挂载进容器：应用设置里的「下载位置」为空，或 compose 没声明这个卷"})
+            continue
+        item = {"path": path, "mounted": True, "writable": bool(m.get("writable")),
+                "free_gb": m.get("free_gb"), "mount_source": m.get("mount_source", ""),
+                "fstype": m.get("fstype", ""), "share_path": m.get("share_path", ""),
+                "write_error": m.get("write_error", "")}
+        if item["writable"]:
+            item["hint"] = "可写"
+        elif item["share_path"] or (item["fstype"] or "").startswith(("fuse.trimfs", "trimfs")):
+            item["hint"] = ("挂的是平台共享目录，但 ACL 没授给应用用户：在飞牛文件管理里给该共享目录"
+                            "添加应用用户（读写），或把「应用设置 → 下载位置」改到可写目录")
+        elif (item["mount_source"] or "").startswith(("/vol", "/var/apps")):
+            item["hint"] = ("挂载源是宿主上的普通目录，不是平台共享目录：确认该目录对应用用户可写，"
+                            "或在「应用设置 → 下载位置」改回共享目录")
+        else:
+            item["hint"] = ("挂载源不是平台共享目录（多半是 docker 自动建的空目录或自建目录，属主不是"
+                            "应用用户）：把「应用设置 → 下载位置」改回共享目录后保存，再回这里重新检测")
+        out["items"].append(item)
+    return out
 
 
 def pick_download_root(current: str, mounts: list[dict]) -> tuple[str, str | None]:

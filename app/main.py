@@ -352,8 +352,15 @@ async def get_config():
 async def api_mounts():
     """容器内真实可选的目录，供面板下拉——避免把宿主路径填进容器。"""
     return {"mounts": preflight.list_mounts(),
+            "storage": preflight.storage_health(),
             "uid": f"{os.getuid()}:{os.getgid()}",
             "note": "列出容器内可写的挂载点，以及在应用设置里授权过的目录"}
+
+
+@app.get("/api/storage")
+async def api_storage():
+    """下载落点体检：面板点「重新检测」调这个，走一次真实写探针。"""
+    return preflight.storage_health()
 
 
 @app.post("/api/config")
@@ -618,6 +625,71 @@ async def account():
 BROWSE_DEFAULT_LIMIT = 500
 BROWSE_MAX_LIMIT = 2000
 
+# 下载目录里的文件名索引：列表标「已在本地」用。60 秒缓存，避免每次翻页都扫盘。
+LOCAL_INDEX_TTL = 60.0
+LOCAL_INDEX_MAX_FILES = 20000
+LOCAL_INDEX_MAX_DEPTH = 3
+_LOCAL_INDEX: dict = {"ts": 0.0, "root": "", "mtime": 0.0, "names": {}}
+
+
+def _local_index(root: str) -> dict:
+    """扫下载目录（最多 3 层、2 万个文件），建「文件名 → 大小」索引。
+
+    缓存 60 秒，但目录 mtime 一变就重建——刚下完的文件要立刻能标成「已在本地」。
+    """
+    now = time.time()
+    try:
+        mtime = os.stat(root).st_mtime
+    except OSError:
+        mtime = 0.0
+    if (_LOCAL_INDEX["root"] == root and now - _LOCAL_INDEX["ts"] < LOCAL_INDEX_TTL
+            and _LOCAL_INDEX["mtime"] == mtime):
+        return _LOCAL_INDEX["names"]
+    names: dict[str, int] = {}
+    if root and os.path.isdir(root):
+        base_depth = root.rstrip("/").count("/")
+        try:
+            for dirpath, dirnames, filenames in os.walk(root):
+                if dirpath.count("/") - base_depth >= LOCAL_INDEX_MAX_DEPTH:
+                    dirnames[:] = []
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                for fn in filenames:
+                    if fn.endswith(".part") or fn.startswith("."):
+                        continue
+                    names.setdefault(fn, -1)
+                    try:
+                        size = os.path.getsize(os.path.join(dirpath, fn))
+                    except OSError:
+                        continue
+                    if size > names[fn]:
+                        names[fn] = size
+                    if len(names) >= LOCAL_INDEX_MAX_FILES:
+                        raise StopIteration
+        except (OSError, StopIteration):
+            pass
+    _LOCAL_INDEX.update({"ts": now, "root": root, "mtime": mtime, "names": names})
+    return names
+
+
+def _mark_local(rows: list[dict], root: str) -> None:
+    """给目录行标出本地状态：done=同名同大小、partial=同名但大小不同。"""
+    if not rows:
+        return
+    names = _local_index(root)
+    if not names:
+        return
+    for r in rows:
+        if r.get("is_dir"):
+            continue
+        sid = names.get(r.get("name") or "")
+        if sid is None:
+            continue
+        size = int(r.get("size") or 0)
+        # 网盘给的大小可能为 0（文件夹或未取到），此时只认同名
+        r["local"] = "done" if (sid < 0 or not size or sid == size) else "partial"
+        if sid >= 0:
+            r["local_size"] = sid
+
 
 def _page(rows: list[dict], offset: int, limit: int) -> dict:
     """分页切片：大目录不再一次性塞给前端，返回 total/has_more 供「加载更多」。"""
@@ -633,6 +705,7 @@ def _page(rows: list[dict], offset: int, limit: int) -> dict:
 async def browse(id: str = "", link: str = "", password: str = "",
                  offset: int = 0, limit: int = BROWSE_DEFAULT_LIMIT):
     client = state["client"]
+    root = cfg()["download_root"]
     try:
         # id 优先：分享子目录只带 id（s:<base64>），同时带 link 时不能被 link 分支抢走
         if id:
@@ -640,20 +713,28 @@ async def browse(id: str = "", link: str = "", password: str = "",
             if info.get("kind") == "share":
                 items = await client.list_share(info["link"], info.get("pass", ""), info.get("co", "root"))
                 rows = _share_items(items, info["link"], info.get("pass", ""))
-                return {"id": id, **_page(rows, offset, limit)}
+                out = _page(rows, offset, limit)
+                _mark_local(out["items"], root)
+                return {"id": id, **out}
             items = await client.list_personal(id)
             items.sort(key=lambda x: (not x["is_dir"], x["name"] or ""))
-            return {"id": id, **_page(items, offset, limit)}
+            out = _page(items, offset, limit)
+            _mark_local(out["items"], root)
+            return {"id": id, **out}
         if link:
             # 允许直接粘完整分享链接：list_share 只认 linkID，不解析会 502
             link = parse_share_link(link) or link
-            root = enc_share(link, password, "root")
+            root_id = enc_share(link, password, "root")
             items = await client.list_share(link, password, "root")
             rows = _share_items(items, link, password)
-            return {"id": root, **_page(rows, offset, limit)}
+            out = _page(rows, offset, limit)
+            _mark_local(out["items"], root)
+            return {"id": root_id, **out}
         items = await client.list_personal("root")
         items.sort(key=lambda x: (not x["is_dir"], x["name"] or ""))
-        return {"id": "root", **_page(items, offset, limit)}
+        out = _page(items, offset, limit)
+        _mark_local(out["items"], root)
+        return {"id": "root", **out}
     except Yun139Error as e:
         raise HTTPException(502, str(e))
 
@@ -850,3 +931,21 @@ async def clear_finished():
         if t["status"] in ("completed", "canceled", "skipped"):
             await dl().delete(tid, purge=False)
     return {"ok": True}
+
+
+@app.post("/api/tasks/retry-failed")
+async def retry_failed():
+    """把失败的任务一次性重新排队：网盘直链过期、临时断网时不用一个个点。"""
+    d = dl()
+    retried, failed = 0, []
+    for tid, t in list(d.tasks.items()):
+        if t["status"] not in ("failed",):
+            continue
+        try:
+            await d.resume(tid)
+            retried += 1
+        except (KeyError, RuntimeError):
+            failed.append(t.get("name") or tid)
+    if retried:
+        logs.add("info", "批量重试", f"{retried} 个失败任务重新排队")
+    return {"ok": True, "retried": retried, "skipped": failed}

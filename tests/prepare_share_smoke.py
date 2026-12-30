@@ -61,5 +61,34 @@ check("无共享路径时自建可写目录", selfdir.is_dir() and os.access(sel
 res3 = run(tmp, f"{platform_dir}/downloads:{platform_dir}/downloads2")
 check("重复执行幂等", res3.returncode == 0 and link.is_symlink())
 
+# docker 自动建出来的空目录（属主不是包用户，容器里写不进去）要换成共享目录软链
+tmp3 = Path(tempfile.mkdtemp())
+share3 = tmp3 / "apps" / "yun139-downloader" / "share"
+(share3 / "downloads").mkdir(parents=True)
+res4 = run(tmp3, f"{platform_dir}/downloads:{platform_dir}/downloads2")
+link3 = share3 / "downloads"
+check("空目录被替换成软链", link3.is_symlink() and link3.resolve() == (platform_dir / "downloads").resolve(), str(link3))
+
+# 已经有文件的自建目录不能被改成软链（否则用户文件在共享目录里"消失"）
+tmp4 = Path(tempfile.mkdtemp())
+share4 = tmp4 / "apps" / "yun139-downloader" / "share"
+(share4 / "downloads").mkdir(parents=True)
+(share4 / "downloads" / "keep.txt").write_text("data", encoding="utf-8")
+res5 = run(tmp4, f"{platform_dir}/downloads:{platform_dir}/downloads2")
+link4 = share4 / "downloads"
+check("有内容的目录保持原样", link4.is_dir() and not link4.is_symlink())
+check("有内容的目录文件未丢", (link4 / "keep.txt").read_text("utf-8") == "data")
+
+# 软链指向的旧共享目录（换存储卷后失效）要更新到新目标
+tmp5 = Path(tempfile.mkdtemp())
+share5 = tmp5 / "apps" / "yun139-downloader" / "share"
+share5.mkdir(parents=True)
+stale = tmp5 / "vol0" / "@appshare" / "downloads"
+stale.mkdir(parents=True)
+(share5 / "downloads").symlink_to(stale)
+res6 = run(tmp5, f"{platform_dir}/downloads:{platform_dir}/downloads2")
+link5 = share5 / "downloads"
+check("旧目标软链被更新", link5.is_symlink() and link5.resolve() == (platform_dir / "downloads").resolve(), str(link5))
+
 print("\n共享目录准备校验通过" if not FAILED else f"\n失败项：{FAILED}")
 sys.exit(1 if FAILED else 0)

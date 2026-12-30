@@ -48,10 +48,35 @@ ensure_share_path() {
     _name="$1"
     _link="$SHARE_ROOT/$_name"
     mkdir -p "$SHARE_ROOT" 2>/dev/null || true
-    if [ -d "$_link" ] || [ -L "$_link" ]; then
+    _target="$(find_share_target "$_name" 2>/dev/null)" || _target=""
+
+    # 已经是软链：目标不对就换成平台当前给的目录（换存储卷后会变）
+    if [ -L "$_link" ]; then
+        if [ -n "$_target" ] && [ "$(readlink "$_link")" != "$_target" ]; then
+            if rm -f "$_link" 2>/dev/null && ln -s "$_target" "$_link" 2>/dev/null; then
+                say "共享目录软链已更新：$_link -> $_target"
+            else
+                say "警告：软链指向旧目录且无法更新：$_link"
+            fi
+        fi
         return 0
     fi
-    if _target=$(find_share_target "$_name"); then
+
+    # 真实目录：如果它只是 docker 自动建的空目录，容器里的包用户写不进去
+    # （面板表现为「只读」）。能找到平台共享目录时，空目录就换成软链。
+    if [ -d "$_link" ]; then
+        if [ -n "$_target" ] && [ -z "$(ls -A "$_link" 2>/dev/null)" ]; then
+            if rmdir "$_link" 2>/dev/null && ln -s "$_target" "$_link" 2>/dev/null; then
+                say "空目录已改为共享目录软链：$_link -> $_target"
+                return 0
+            fi
+            say "提示：$_link 是空目录但由其它用户创建，无法替换为共享目录；"\
+"若面板显示只读，请在应用设置里改「下载位置」或在文件管理里给该目录授权"
+        fi
+        return 0
+    fi
+
+    if [ -n "$_target" ]; then
         if ln -s "$_target" "$_link" 2>/dev/null; then
             say "共享目录已链接：$_link -> $_target"
             return 0
