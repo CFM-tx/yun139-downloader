@@ -34,9 +34,9 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 |---|---|
 | ![网速详情](docs/screenshots/speed.png) | ![账号管理](docs/screenshots/account.png) |
 
-| 下载设置 | 访问令牌 |
+| 下载设置 | 登录与密码 |
 |---|---|
-| ![设置](docs/screenshots/settings.png) | ![访问令牌](docs/screenshots/token.png) |
+| ![设置](docs/screenshots/settings.png) | ![登录与密码](docs/screenshots/token.png) |
 
 | 日志与诊断 | 分享链接 |
 |---|---|
@@ -66,7 +66,8 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 | 同名文件处理、磁盘预留、全局限速、重试策略 | ✅ |
 | 同步任务：网盘目录按计划增量下载到本地 | ✅ |
 | 设置中心：主题、默认页面、同步默认参数 | ✅ |
-| 访问令牌验证（可启停、界面修改） | ✅ |
+| 账号密码登录（PBKDF2 派生值、会话 cookie、可改密与退出） | ✅ |
+| 忘记密码重置（删账号文件重启 / 环境变量 / 命令行） | ✅ |
 | 日志搜索 / 诊断包下载 | ✅ |
 | 授权串与 Cookie 加密落盘 | ✅ |
 | 飞牛应用包（.fpk）与桌面入口 | ✅ |
@@ -99,7 +100,7 @@ git clone https://github.com/CFM-tx/yun139-downloader.git
 
 顶栏「设置」不再是直接弹出下载设置，而是一个分组菜单：
 
-- **偏好设置**：外观设置（浅色 / 深色 / 跟随系统、默认打开页面）、下载设置、同步设置、访问令牌设置。
+- **偏好设置**：外观设置（浅色 / 深色 / 跟随系统、默认打开页面）、下载设置、同步设置、登录与密码。
 - **同步设置**：只改新建同步任务的默认间隔、单次上限与默认本地目录；已有任务在各自编辑里改。
 - **系统工具**：日志与诊断，顶栏不再单独放「日志」按钮。
 - **关于项目**：支持作者、项目主页，底部显示当前版本。
@@ -167,7 +168,7 @@ docker compose pull && docker compose up -d
 直接可用两套样板：[`docker-compose.deploy.yml`](docker-compose.deploy.yml) + [`.env.example`](.env.example)。
 
 要点：容器建议以 `user: "1000:1001"` 或 `PUID/PGID` 运行，下载目录要对该 UID 可写。
-v2.2.0 起面板按「网盘文件 / 下载任务 / 同步任务 / 网速详情 / 分享链接」五个视图组织，设置里可改下载策略与访问令牌，顶栏「日志」可查运行事件与导出诊断包。
+v2.2.0 起面板按「网盘文件 / 下载任务 / 同步任务 / 网速详情 / 分享链接」五个视图组织，设置里可改下载策略与面板密码，顶栏「日志」可查运行事件与导出诊断包。
 
 ### 下载目录怎么选（v1.0.0 起）
 
@@ -215,7 +216,7 @@ docker compose up -d --build
 docker build -t yun139-downloader .
 docker run -d --name yun139-downloader --restart unless-stopped \
   -p 8500:8500 \
-  -e PANEL_PASSWORD=你的访问令牌 \
+  -e PANEL_PASSWORD=你的面板初始密码 \
   -e PUID=1000 -e PGID=1001 \
   -v /vol1/1000/docker/puller-data:/data \
   -v /vol1/1000/下载:/downloads \
@@ -258,11 +259,30 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 - **下载设置**：同名文件可改名 / 覆盖 / 跳过；可设磁盘预留、全局 MB/s 限速、重试次数与间隔、浏览器通知；历史任务超过上限会自动清记录，不删成品。
 - **日志与诊断**：顶栏「日志」查看运行事件，支持搜索、级别筛选和诊断包下载；诊断包会脱敏授权串与 Cookie。
 
-## 安全建议
+## 面板登录：账号 + 密码（v1.2.0 起）
 
-- **一定启用访问令牌**：未启用时同网段任何人都能浏览、建下载任务。入口是「设置 → 访问令牌设置」。
-- 令牌可以先用 `PANEL_PASSWORD` / `PANEL_PASSWORD_FILE` 做初始值，再在面板里改。启停状态与派生值存 `/data/access_token_settings.json`（600，不存明文），环境变量只作兜底。
-- **停用验证需要当前令牌**；停用后重新启用可以沿用已有令牌。忘记令牌时删除 `/data/access_token_settings.json` 并重启，会回落到环境变量。
+- 面板只接受**账号 + 密码**登录，默认账号 `admin`。没有访问令牌，也没有能拼进 URL 或请求头的共享口令。
+- 首次启动会随机生成初始密码，写在 `apps/yun139-downloader/var/data/panel_password.txt`（权限 600，容器内 `/data/panel_password.txt`）。
+  登录后请立刻在「设置 → 登录与密码」改成自己的密码，改完这个明文文件会自动删除。
+- 账号文件 `/data/panel_account.json` 只存 PBKDF2-HMAC-SHA256（20 万次迭代）+ 随机盐的派生值，不存明文密码。
+- 会话用 HttpOnly + SameSite=Lax 的 cookie，30 分钟无操作失效、最长 7 天；应用重启后需要重新登录。
+  同一账号可以在手机和电脑同时登录，改密码会把其它设备踢下线。
+- 密码策略：8–200 位、首尾无空格、不等于账号名、不在常见弱口令表、至少 4 种不同字符。
+- 登录失败同一来源连续 5 次会冷却 60 秒；接口响应不缓存；HTTPS 反代下 cookie 自动加 `Secure` 并下发 HSTS。
+
+### 忘记密码
+
+1. **文件方式**：文件管理里删掉 `data/panel_account.json` → 应用中心「重启」→ 新的初始密码写进 `data/panel_password.txt`。
+2. **环境变量方式**：应用设置里临时加 `PANEL_RESET_PASSWORD=1` 重启一次（密码取 `PANEL_PASSWORD`，为空则随机生成）；重置完把变量删掉。
+3. **命令行方式**：容器内执行 `python -m app.reset_password`（生成 12 位随机密码）或 `python -m app.reset_password 你的新密码`。
+
+这三条都需要能操作 NAS 上的文件或应用设置（等同于管理员权限），面板本身不提供无验证的找回入口。
+登录页的「忘记密码?」会直接展开第 1、2 条的操作步骤。
+
+### 升级到 1.2.0 时
+
+旧版的 `access_token_settings.json` / `panel_auth.json` 是单向哈希，无法换成密码，启动时会改名为
+`.migrated-<时间戳>` 停用，并生成新的初始密码 —— 用 `data/panel_password.txt` 里的密码登录一次即可。
 - 授权串与 `mail_cookies` 在 `config.json` 里是 AES-256-GCM 密文，密钥单独存 `/data/.config_key`（600）。只拷走 `config.json` 拿不到凭据；但能同时读到密钥文件的 root 仍可解密，这是自托管的能力边界。
 - 备份 `/data` 时请把 `config.json` 与 `.config_key` 一起备份，否则恢复后需要重新登录。
 - 分享记录接口不再回传提取码，只返回 `has_password`，打开时由服务端取。
@@ -279,8 +299,10 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 | `DOWNLOAD_ROOT` | `/downloads` | 落盘目录 |
 | `MAX_TASKS` | 2 | 同时下载任务数 |
 | `THREADS` | 8 | 单任务分段线程（建议 4–8） |
-| `PANEL_PASSWORD` | 空 | 访问令牌初始值；为空时启动日志告警、面板顶部提示。面板里改过后以 `/data/access_token_settings.json` 为准 |
-| `PANEL_PASSWORD_FILE` | 空 | 从文件读令牌（compose secrets / docker secret），优先于明文变量 |
+| `PANEL_PASSWORD` | 空 | 面板初始密码的来源（首次创建账号时用）；为空则随机生成。改过密码后以 `/data/panel_account.json` 为准 |
+| `PANEL_PASSWORD_FILE` | 空 | 从文件读初始密码（compose secrets / docker secret），优先于明文变量 |
+| `PANEL_USERNAME` | `admin` | 面板账号名 |
+| `PANEL_RESET_PASSWORD` | 空 | 设为 `1` 时启动即重置一次密码（忘记密码用），重置后请删掉该变量 |
 | `PUID` / `PGID` | 空 | 以 root 启动时降权到该 UID:GID；已在 compose 写了 `user:` 时忽略 |
 | `PORT` | 8500 | 容器内监听端口 |
 | `FORWARDED_ALLOW_IPS` | 127.0.0.1 | 信任的代理 IP（反代后日志记真实来源），反代同机可设 `*` |
@@ -311,7 +333,10 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 容器层面实测过三种场景（正常启动 / 数据目录不可写 / 下载目录不可写）与 SIGTERM 优雅关闭。
 
 `tests/api_smoke.py` 覆盖面板 API：登录、浏览、建任务、完成落盘、分享解析、状态、首页、配置字段、同名跳过、日志、诊断包、密文落盘、登录 400。
-`tests/panel_auth_smoke.py` 覆盖访问令牌：401、停用/重启用、改令牌、文件 600、新进程仍生效。
+`tests/panel_auth_smoke.py` 覆盖账号密码登录：未登录 401、口令头被拒、错密码 401、登录下发会话 cookie、
+改密码（旧密码核对 / 弱口令 / 两次不一致）与踢其它设备、退出登录、PBKDF2 落盘 600、重启后仍生效、重置后旧密码失效、失败限速 429。
+`tests/security_smoke.py` 覆盖安全基线：未登录拦截、表单写请求 415、跨站 Origin 403、同源放行、无 body 的 DELETE、
+no-store / HSTS / CSP / X-Frame-Options，以及前端已彻底移除口令方式。
 
 真实 139 的返回体、签名是否放行、Cookie 换取流程，只能你用自己的账号实测；接口来自网页端，**139 改版后有失效风险**。
 
@@ -324,7 +349,8 @@ yun139-downloader/
 │   ├── downloader.py    # 分段并发下载、断点续传、队列
 │   ├── main.py          # FastAPI：配置、浏览、任务、分享
 │   ├── config.py        # /data/config.json（敏感字段加密）
-│   ├── auth.py          # 访问令牌启停/校验/派生值存储
+│   ├── auth.py          # 面板账号密码、会话、密码策略与登录限速
+│   ├── reset_password.py # 忘记密码：命令行重置
 │   ├── secretbox.py      # AES-256-GCM 配置字段加解密
 │   ├── logs.py          # 500 条环形运行日志
 │   ├── preflight.py     # 启动自检：目录权限、源码可读、磁盘余量
@@ -333,7 +359,8 @@ yun139-downloader/
 ├── tests/
 │   ├── e2e_local.py     # 假 139 + Range 文件服务
 │   ├── api_smoke.py     # 面板 API
-│   ├── panel_auth_smoke.py # 访问令牌
+│   ├── panel_auth_smoke.py # 账号密码登录与重置
+│   ├── security_smoke.py   # 安全基线（CSRF/头/cookie）
 │   └── preflight_smoke.py  # 启动自检
 ├── Dockerfile
 ├── docker-compose.yml
