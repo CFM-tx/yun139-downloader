@@ -5,19 +5,29 @@
 
 ## 结构
 
+包目录 `fnos/yun139-downloader/` 就是 fnpack 的打包根，目录名等于 `manifest.appname`，
+里面只放官方规范要求的内容，不放构建脚本和文档。
+
 | 路径 | 作用 |
 |---|---|
 | `manifest` | 包名、版本、显示名、服务端口、入口 ID |
-| `config/privilege` | 专用应用用户 `docker-yun139-downloader`，`run-as: root`（仅生命周期脚本需要特权 chown） |
+| `ICON.PNG` / `ICON_256.PNG` | 64 / 256 包图标（生成，不入库） |
+| `config/privilege` | 专用应用用户 `docker-yun139-downloader`，`run-as: package` |
 | `config/resource` | Docker 项目、`downloads` + `downloads2` 数据共享、平台配置 API Scope |
-| `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录 / 第二下载目录」，字段名即注入的环境变量 |
-| `cmd/install_callback` / `upgrade_callback` / `config_callback` | 以 root 把数据目录与下载目录 chown 给 `TRIM_UID:TRIM_GID` |
+| `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录」，字段名即注入的环境变量 |
+| `cmd/install_init` … `cmd/config_callback` | 官方规定的 9 个生命周期脚本（含 `cmd/main`）；`cmd/prepare_share.sh` 是其中被 source 的公共函数 |
+| `cmd/main` | 只回 `start`/`stop`/`status`，启停由平台按 docker-project 托管，`status` 探 `/api/version` |
 | `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket |
 | `app/ui/config` | 桌面 iframe 入口，端口 8500 |
-| `cmd/main` | 启动/停止由应用中心处理，`status` 检查容器 |
-| `ICON.PNG` / `ICON_256.PNG` | 64 / 256 应用图标，由 `fnos/sync-assets.py` 从 `app/static` 生成，不入库 |
-| `fnos/sync-assets.py` | 把 `app/static/icon-64.png`、`icon-256.png` 复制成包内四份图标（字节级复制，不重采样） |
-| `fnos/build.sh` | 打包入口：先同步图标，再按 `fnpack` 参数打包 |
+| `app/ui/images/icon_64.png`、`icon_256.png` | 入口图标（生成，不入库） |
+
+仓库侧与之配套的构建工具：
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/sync-fnos-assets.py` | 把 `app/static/icon-64.png`、`icon-256.png` 复制成包内四份图标（字节级复制，不重采样） |
+| `scripts/build-fpk.sh` | 打包入口：先同步图标，再进包目录按 `fnpack` 参数打包 |
+| `docker/Dockerfile` | 包内 compose 引用的镜像，由 `.github/workflows/docker.yml` 构建 |
 
 ## 数据落点
 
@@ -52,10 +62,10 @@ v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/moun
 curl -fsSL -o fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
 chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 
-./fnos/build.sh --nosign
+./scripts/build-fpk.sh --nosign
 ```
 
-`build.sh` 会先用 `sync-assets.py` 从 `app/static` 生成包内图标再调用 `fnpack`，
+`scripts/build-fpk.sh` 会先调 `scripts/sync-fnos-assets.py` 从 `app/static` 生成包内图标，再进包目录调用 `fnpack`，
 所以图标只需要在 `app/static/icon-256.png`、`app/static/icon-64.png` 维护一份；
 直接用 `fnpack build` 也可以，但目录里必须先有这些生成文件。
 
@@ -80,11 +90,12 @@ ghcr.io/cfm-tx/yun139-downloader:latest
 
 飞牛按 `config/privilege` 的 `username` 创建包用户，uid/gid 因机器而异（实测 `960:955`），
 所以 **compose 里不要写死 `PUID`/`PGID`**：留空时容器入口会读 `/data` 的属主并自动降权到该身份。
-`run-as: root` 只让 `cmd/*` 生命周期脚本拿到 chown 权限，服务本身仍在容器内以非 root 运行。
+这里用 `run-as: package`（官方建议的最小权限形态），生命周期脚本以包用户身份运行，
+所以回调里不做 `chown`、也不调未公开的 `trimacl`：共享目录的 ACL 由平台创建时授好。
 
-`data-share` 里声明的 `downloads`、`downloads2` 由平台自动创建并授 ACL；如果下载目录指到数据卷
-（`/vol2/...` 这类平台不代建的路径），`install_callback` 会 `mkdir -p` 并按 `TRIM_UID:TRIM_GID` chown，
-失败只告警、不阻断安装 —— 容器下次启动会按 `/data` 属主降权，面板里仍可改目录。
+`data-share` 里声明的 `downloads`、`downloads2` 由平台自动创建并授 ACL；回调只把它们在应用目录下
+准备成稳定软链供 compose 挂载。下载目录指到用户自己的数据卷时，只做存在性提示 —— 包用户没有权限
+替用户建目录，容器启动后按 `/data` 属主降权，面板里仍可改目录。
 
 ## 正式签名与上架
 

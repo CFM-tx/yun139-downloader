@@ -4,7 +4,9 @@ services:
   puller:
     # 用发布镜像时只留 image，删掉 build；本地改代码调试再反过来
     image: ghcr.io/cfm-tx/yun139-downloader:latest
-    # build: .
+    # build:
+    #   context: .
+    #   dockerfile: docker/Dockerfile
     container_name: yun139-downloader
     # 两种指定运行用户的写法，二选一：
     #   1) 直接写死 user（最直观）

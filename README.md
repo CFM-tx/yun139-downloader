@@ -205,7 +205,7 @@ docker compose up -d --build
 打包后可在应用中心手动安装，桌面入口、`downloads` 数据共享、启停状态检查都已声明：
 
 ```bash
-./fnos/build.sh --nosign     # 先同步图标再调 fnpack；本地测试包，不能提交上架
+./scripts/build-fpk.sh --nosign   # 先同步图标再调 fnpack；本地测试包，不能提交上架
 ```
 
 镜像发布、正式签名、上架流程和安装后验证清单见 [`docs/FNOS-PACKAGE.md`](docs/FNOS-PACKAGE.md)。
@@ -213,7 +213,7 @@ docker compose up -d --build
 也可以只跑镜像：
 
 ```bash
-docker build -t yun139-downloader .
+docker build -f docker/Dockerfile -t yun139-downloader .
 docker run -d --name yun139-downloader --restart unless-stopped \
   -p 8500:8500 \
   -e PANEL_PASSWORD=你的面板初始密码 \
@@ -344,6 +344,8 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 `tests/api_smoke.py` 覆盖面板 API：登录、浏览、建任务、完成落盘、分享解析、状态、首页、配置字段、同名跳过、日志、诊断包、密文落盘、登录 400。
 `tests/panel_auth_smoke.py` 覆盖账号密码登录：未登录 401、口令头被拒、错密码 401、登录下发会话 cookie、
 改密码（旧密码核对 / 弱口令 / 两次不一致）与踢其它设备、退出登录、PBKDF2 落盘 600、重启后仍生效、重置后旧密码失效、失败限速 429。
+`tests/layout_smoke.py` 覆盖仓库目录规范：根目录白名单、`fnos/` 唯一包目录、包根与 `cmd/` 白名单、
+CI 与 compose 指向 `docker/Dockerfile`、图标单源生成。
 `tests/security_smoke.py` 覆盖安全基线：未登录拦截、表单写请求 415、跨站 Origin 403、同源放行、无 body 的 DELETE、
 no-store / HSTS / CSP / X-Frame-Options，以及前端已彻底移除口令方式。
 
@@ -353,28 +355,44 @@ no-store / HSTS / CSP / X-Frame-Options，以及前端已彻底移除口令方�
 
 ```
 yun139-downloader/
-├── app/
-│   ├── yun139.py        # 139 直连驱动：登录、续期、路由、列表、直链、分享 AES
-│   ├── downloader.py    # 分段并发下载、断点续传、队列
-│   ├── main.py          # FastAPI：配置、浏览、任务、分享
-│   ├── config.py        # /data/config.json（敏感字段加密）
-│   ├── auth.py          # 面板账号密码、会话、密码策略与登录限速
-│   ├── reset_password.py # 忘记密码：命令行重置
-│   ├── secretbox.py      # AES-256-GCM 配置字段加解密
-│   ├── logs.py          # 500 条环形运行日志
-│   ├── preflight.py     # 启动自检：目录权限、源码可读、磁盘余量
-│   └── static/          # 单页面板
-├── docker-entrypoint.py # PUID/PGID 降权、端口与反代真实 IP
-├── tests/
-│   ├── e2e_local.py     # 假 139 + Range 文件服务
-│   ├── api_smoke.py     # 面板 API
-│   ├── panel_auth_smoke.py # 账号密码登录与重置
-│   ├── security_smoke.py   # 安全基线（CSRF/头/cookie）
-│   └── preflight_smoke.py  # 启动自检
-├── Dockerfile
-├── docker-compose.yml
-└── LICENSE              # AGPL-3.0
+├── app/                    # 面板源码（后端 + 单页前端）
+│   ├── yun139.py           # 139 直连驱动：登录、续期、路由、列表、直链、分享 AES
+│   ├── downloader.py       # 分段并发下载、断点续传、队列
+│   ├── main.py             # FastAPI：配置、浏览、任务、分享
+│   ├── config.py           # /data/config.json（敏感字段加密）
+│   ├── auth.py             # 面板账号密码、会话、密码策略、登录限速、邮箱找回
+│   ├── reset_password.py   # 忘记密码：命令行重置
+│   ├── secretbox.py        # AES-256-GCM 配置字段加解密
+│   ├── logs.py             # 500 条环形运行日志
+│   ├── preflight.py        # 启动自检：目录权限、源码可读、磁盘余量
+│   ├── sysinfo.py          # NAS 类型识别
+│   ├── sync_tasks.py       # 同步任务与计划
+│   ├── update.py           # 检查更新
+│   └── static/             # 单页面板、图标、隐私与协议页
+├── docker/                 # 镜像构建
+│   ├── Dockerfile
+│   └── entrypoint.py       # PUID/PGID 降权、端口与反代真实 IP
+├── docker-compose.yml      # 本地/自建部署样板
+├── docker-compose.deploy.yml  # 生产部署样板（env_file + watchtower 模板）
+├── fnos/                   # 飞牛应用包（fnpack 打包根，只放 appname 目录）
+│   └── yun139-downloader/  # manifest / ICON*.PNG / app / cmd / config / wizard
+├── scripts/
+│   ├── build-fpk.sh        # 打包入口：先同步图标，再调 fnpack
+│   └── sync-fnos-assets.py # 从 app/static 生成包内四份图标（不入库）
+├── docs/
+│   ├── releases/           # 各版本发布说明归档
+│   ├── screenshots/        # README 截图
+│   ├── DEPLOY-FNOS.md      # 飞牛上的生产部署与排障
+│   ├── FNOS-PACKAGE.md     # 飞牛应用包结构、构建、签名与上架
+│   └── UPDATE.md           # 更新与回滚
+├── tests/                  # 冒烟与端到端脚本
+├── requirements.txt
+├── CHANGELOG.md
+└── LICENSE                 # AGPL-3.0
 ```
+
+目录约定：`fnos/yun139-downloader/` 的结构与飞牛官方规范一一对应，
+不放构建脚本或文档；Docker 只认 `docker/Dockerfile`；历史发布说明只放 `docs/releases/`，根目录不放散装文件。
 
 ## 许可与来源
 

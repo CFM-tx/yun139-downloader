@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 源码对所有人可读、目录可进入：以非 root 运行时目录 700 会导致 ImportError（实际部署踩过）
 # 注意不能对目录用 --chmod=644（会把目录也设成 644，进去就失败），用 a+rX 只给目录加 x
 COPY app ./app
-COPY docker-entrypoint.py ./docker-entrypoint.py
+COPY docker/entrypoint.py ./docker-entrypoint.py
 RUN chmod -R a+rX ./app && chmod 0755 ./docker-entrypoint.py
 
 VOLUME ["/data", "/downloads"]

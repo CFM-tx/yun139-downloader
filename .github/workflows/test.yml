@@ -29,6 +29,8 @@ jobs:
         run: python tests/panel_auth_smoke.py
       - name: fnOS package
         run: python tests/fnos_package_smoke.py
+      - name: Repo layout
+        run: python tests/layout_smoke.py
       - name: System detection
         run: python tests/sysinfo_smoke.py
       - name: Update check

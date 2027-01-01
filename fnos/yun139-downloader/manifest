@@ -6,6 +6,7 @@ changelog=新增邮箱找回：登录后可配置找回邮箱与 SMTP 授权码�
 source=thirdparty
 platform=all
 maintainer=CFM-tx
+maintainer_url=https://github.com/CFM-tx/yun139-downloader
 distributor=CFM-tx
 desktop_uidir=ui
 desktop_applaunchname=yun139-downloader.main

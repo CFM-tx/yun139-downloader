@@ -1,5 +1,20 @@
 # 变更记录
 
+## 未发布（工程整理）
+
+只调整仓库结构与文档，运行逻辑与镜像行为不变，版本号仍是 1.2.5。
+
+- **根目录收口**：只剩 README、CHANGELOG、LICENSE、requirements.txt、两套 compose 和几个点文件；
+  历史发布说明（v1.0.1–v1.2.0）归档到 `docs/releases/`，根目录不再散落 `vX-发布说明.md`。
+- **镜像构建归到 `docker/`**：`Dockerfile`、`docker-entrypoint.py`（改名为 `docker/entrypoint.py`）集中存放，
+  CI 用 `file: ./docker/Dockerfile`，两套 compose 用 `dockerfile: docker/Dockerfile` 指向它。
+- **构建脚本归到 `scripts/`**：`fnos/build.sh` → `scripts/build-fpk.sh`，`fnos/sync-assets.py` → `scripts/sync-fnos-assets.py`；
+  `fnos/` 下只留包目录，符合 fnpack 以 appname 目录为打包根的约定。
+- **包结构按官方规范核对**：包根只含 `manifest`、`ICON.PNG`、`ICON_256.PNG`、`app`、`cmd`、`config`、`wizard`；
+  `cmd/` 为官方 9 个生命周期脚本 + 一个被 source 的 `prepare_share.sh`，全部可执行；manifest 补 `maintainer_url`。
+- **新增 `tests/layout_smoke.py`**：把根目录白名单、`fnos/` 唯一包目录、包根与 `cmd/` 白名单、CI/compose 的
+  Dockerfile 指向、图标单源生成都写成断言，避免结构再次散开；CI 增加对应步骤。
+
 ## v1.2.5 — 2027-01-01
 
 ### 首次设置

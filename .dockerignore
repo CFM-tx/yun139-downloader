@@ -1,10 +1,22 @@
 .git
+.github
 __pycache__
 *.pyc
 tests
+docs
+scripts
+*.md
+
+# 本地数据与产物
 downloads
 puller-data
 openlist-data
 *.zip
 
+# 飞牛应用包不进镜像（镜像由 docker/Dockerfile 构建，包内 compose 引用它）
 fnos
+
+# 部署样板与本地配置
+docker-compose.yml
+docker-compose.deploy.yml
+.env

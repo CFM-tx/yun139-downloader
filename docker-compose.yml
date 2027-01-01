@@ -1,6 +1,8 @@
 services:
   puller:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
     image: yun139-downloader:latest
     container_name: yun139-downloader
     restart: unless-stopped

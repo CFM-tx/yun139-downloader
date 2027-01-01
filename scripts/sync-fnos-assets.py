@@ -3,7 +3,7 @@
 
 图标只在 app/static/icon-256.png、app/static/icon-64.png 维护一份，
 包内需要的 ICON_256.PNG / ICON.PNG / app/ui/images/icon_{256,64}.png 全部由本脚本生成，
-这些生成文件不入库（见 .gitignore），打包前由 fnos/build.sh 调用。
+这些生成文件不入库（见 .gitignore），打包前由 scripts/build-fpk.sh 调用。
 """
 from pathlib import Path
 import shutil

@@ -23,7 +23,7 @@ user: "1000:1001"
 ```
 
 ```dotenv
-# 写法 2：.env 里给 PUID/PGID，由 docker-entrypoint.py 降权（推荐，群晖/Unraid 习惯）
+# 写法 2：.env 里给 PUID/PGID，由 docker/entrypoint.py 降权（推荐，群晖/Unraid 习惯）
 PUID=1000
 PGID=1001
 ```
