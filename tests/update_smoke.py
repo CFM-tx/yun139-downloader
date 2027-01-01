@@ -53,10 +53,14 @@ def fake_tags(tags):
     return lambda timeout: list(tags)
 
 
-up._tags_from_github = fake_tags(["v1.0.0", "v1.2.6", "v2.3.9", "v2.3.10", "nightly"])
+# 不要写死版本号：每次抬版本后这里要自然跟着走，否则一发布测试就红
+_v = [int(x) for x in __version__.split(".")]
+NEWER = f"v{_v[0]}.{_v[1]}.{_v[2] + 1}"
+
+up._tags_from_github = fake_tags(["v1.0.0", NEWER, "v2.3.9", "v2.3.10", "nightly"])
 up._tags_from_ghcr = fake_tags(["1.0.5"])
 info = up.status(force=True)
-check("取到同主版本最高", info["latest"] == "v1.2.6", info)
+check("取到同主版本最高", info["latest"] == NEWER, info)
 check("2.x 内部测试 tag 被忽略", info["latest"] != "v2.3.10", info)
 check("识别出新版本", info["has_update"] is True)
 check("来源标注 github", info["source"] == "github-tags", info)
@@ -64,7 +68,7 @@ check("来源标注 github", info["source"] == "github-tags", info)
 # 缓存：把 gh 改成会炸的函数，非 force 时必须还读缓存
 up._tags_from_github = lambda timeout: (_ for _ in ()).throw(RuntimeError("boom"))
 cached = up.status()
-check("非 force 走缓存", cached["latest"] == "v1.2.6", cached)
+check("非 force 走缓存", cached["latest"] == NEWER, cached)
 
 # GitHub 挂掉时降级到 GHCR
 cached = up.status(force=True)

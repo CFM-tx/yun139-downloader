@@ -11,7 +11,7 @@
 ### 全部操作以包用户身份完成，不做任何属主/ACL 改动——共享目录的 ACL 由平台在创建时授好。
 
 # 由调用方设定：APP_ROOT（应用目录）、SHARE_ROOT（$APP_ROOT/share）
-SHARE_ROOT="${SHARE_ROOT:-/var/apps/yun139-downloader/share}"
+SHARE_ROOT="${SHARE_ROOT:-${APP_ROOT:-${TRIM_PKGVAR%/var}}/share}"
 
 share_basename() {
     printf '%s' "${1%/}" | sed 's#.*/##'

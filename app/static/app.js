@@ -129,7 +129,7 @@ async function toggleForgotBox() {
   box.textContent = '正在读取重置方式…';
   box.hidden = false;
   try {
-    const r = await fetch('/api/reset-help', {credentials: 'same-origin'});
+    const r = await fetch('api/reset-help', {credentials: 'same-origin'});
     const d = await r.json();
     const ol = document.createElement('ol');
     (d.steps || []).forEach(txt => {
@@ -229,7 +229,7 @@ async function submitSetup(ev) {
   loginPending = true;
   if (btn) { btn.disabled = true; btn.textContent = '设置中…'; }
   try {
-    const r = await fetch('/api/setup', {
+    const r = await fetch('api/setup', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({password: pass, confirm_password: confirm}),
@@ -266,7 +266,7 @@ async function submitLogin(ev) {
   loginPending = true;
   if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
   try {
-    const r = await fetch('/api/login', {
+    const r = await fetch('api/login', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({username: user, password: pass}),
@@ -297,7 +297,7 @@ async function api(path, opts = {}) {
   const headers = Object.assign({'Content-Type': 'application/json'}, opts.headers || {});
   let r;
   try {
-    r = await fetch('/api' + path, Object.assign({}, opts, {headers, credentials: 'same-origin'}));
+    r = await fetch('api' + path, Object.assign({}, opts, {headers, credentials: 'same-origin'}));
   } catch (e) {
     throw new Error('网络请求失败，面板服务是否在运行？');
   }
@@ -609,8 +609,8 @@ async function saveSyncDefaults() {
 }
 
 const SUPPORT_IMGS = {
-  wechat: {src: '/static/support-wechat.png', file: '微信赞赏码.png'},
-  alipay: {src: '/static/support-alipay.png', file: '支付宝赞赏码.png'},
+  wechat: {src: 'static/support-wechat.png', file: '微信赞赏码.png'},
+  alipay: {src: 'static/support-alipay.png', file: '支付宝赞赏码.png'},
 };
 
 // 每种收款码下面的一句操作指引
@@ -2093,7 +2093,7 @@ async function clearLogs() {
 
 async function downloadDiagnostics() {
   try {
-    const r = await fetch('/api/diagnostics.zip', {credentials: 'same-origin'});
+    const r = await fetch('api/diagnostics.zip', {credentials: 'same-origin'});
     if (r.status === 401) {
       showLogin('登录已失效，请重新输入密码');
       throw new Error('请先登录');
@@ -2423,7 +2423,7 @@ function startTimers() {
   let authed = false;
   try {
     // 只查登录状态：未登录时页面直接躺在登录层上，不先请求一堆会 401 的接口
-    const r = await fetch('/api/session', {credentials: 'same-origin'});
+    const r = await fetch('api/session', {credentials: 'same-origin'});
     const st = await r.json().catch(() => ({}));
     authed = !!st.authenticated;
     if (st.username && $('loginUser')) $('loginUser').value = st.username;

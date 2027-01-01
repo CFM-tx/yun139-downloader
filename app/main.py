@@ -22,7 +22,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, auth, fnos, logs, preflight, sync_tasks, sysinfo, update
@@ -221,6 +221,41 @@ async def guard(request: Request, call_next):
         "frame-ancestors " + (FRAME_ANCESTORS or "'none'") + "; "
         "base-uri 'none'; form-action 'self'")
     return resp
+
+
+# 飞牛统一网关：网关会把 /app/{appname} 开头的请求转发到应用自己的 Socket，
+# 应用只需要在内部路由上再服务一份同样的页面，所以这里先把前缀剥掉，再交给
+# 鉴权与路由处理。前缀按官方要求「版本之间保持稳定」，不要随意改。
+GATEWAY_PREFIX = (os.environ.get("FNOS_GATEWAY_PREFIX") or "/app/yun139-downloader").rstrip("/")
+
+
+class GatewayPrefix:
+    """剥掉统一网关前缀，并保证页面始终带尾斜杠（页面里用的是相对路径）。"""
+
+    def __init__(self, app, prefix: str):
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and self.prefix:
+            path = scope.get("path") or ""
+            if path == self.prefix:
+                # 不带尾斜杠时相对路径会解析到 /app/ 下，先跳到带斜杠的地址
+                qs = (scope.get("query_string") or b"").decode()
+                target = self.prefix + "/" + (f"?{qs}" if qs else "")
+                await RedirectResponse(target, status_code=307)(scope, receive, send)
+                return
+            if path.startswith(self.prefix + "/"):
+                rest = path[len(self.prefix):]
+                scope = dict(scope)
+                scope["path"] = rest
+                scope["raw_path"] = rest.encode()
+                scope["fnos_gateway"] = True
+        await self.app(scope, receive, send)
+
+
+# 必须最后注册：后注册的中间件在最外层，鉴权中间件才能看到剥完前缀的路径
+app.add_middleware(GatewayPrefix, prefix=GATEWAY_PREFIX)
 
 
 def _bind_saver(client: Yun139Client, cfg: dict) -> Yun139Client:

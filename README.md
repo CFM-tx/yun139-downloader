@@ -346,6 +346,11 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 改密码（旧密码核对 / 弱口令 / 两次不一致）与踢其它设备、退出登录、PBKDF2 落盘 600、重启后仍生效、重置后旧密码失效、失败限速 429。
 `tests/layout_smoke.py` 覆盖仓库目录规范：根目录白名单、`fnos/` 唯一包目录、包根与 `cmd/` 白名单、
 CI 与 compose 指向 `docker/Dockerfile`、图标单源生成。
+`tests/fnos_package_smoke.py` 按官方规范核对应用包：manifest 字段、`privilege` 为 package、`resource` 的
+docker-project / data-share / api-scope、wizard 字段、图标圆角与留白、桌面与网关入口、`cmd/` 脚本不写死 `/var/apps`，
+装了 fnpack 时再实际打一次包。
+`tests/gateway_smoke.py` 覆盖统一网关：`/app/yun139-downloader` 的 307 补斜杠、页面全用相对路径、
+静态资源与 API 走前缀、未登录仍 401，并真起 uvicorn + Unix Socket 转发验证全链路（含 Socket 权限 666）。
 `tests/security_smoke.py` 覆盖安全基线：未登录拦截、表单写请求 415、跨站 Origin 403、同源放行、无 body 的 DELETE、
 no-store / HSTS / CSP / X-Frame-Options，以及前端已彻底移除口令方式。
 
@@ -371,7 +376,7 @@ yun139-downloader/
 │   └── static/             # 单页面板、图标、隐私与协议页
 ├── docker/                 # 镜像构建
 │   ├── Dockerfile
-│   └── entrypoint.py       # PUID/PGID 降权、端口与反代真实 IP
+│   └── entrypoint.py       # PUID/PGID 降权、端口与反代真实 IP、统一网关 Socket 转发
 ├── docker-compose.yml      # 本地/自建部署样板
 ├── docker-compose.deploy.yml  # 生产部署样板（env_file + watchtower 模板）
 ├── fnos/                   # 飞牛应用包（fnpack 打包根，只放 appname 目录）
@@ -411,6 +416,8 @@ python tests/preflight_smoke.py
 python tests/e2e_local.py
 python tests/api_smoke.py
 python tests/panel_auth_smoke.py
+python tests/gateway_smoke.py
+python tests/fnos_package_smoke.py
 uvicorn app.main:app --reload --port 8500
 ```
 

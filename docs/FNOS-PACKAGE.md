@@ -17,8 +17,8 @@
 | `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录」，字段名即注入的环境变量 |
 | `cmd/install_init` … `cmd/config_callback` | 官方规定的 9 个生命周期脚本（含 `cmd/main`）；`cmd/prepare_share.sh` 是其中被 source 的公共函数 |
 | `cmd/main` | 只回 `start`/`stop`/`status`，启停由平台按 docker-project 托管，`status` 探 `/api/version` |
-| `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket |
-| `app/ui/config` | 桌面 iframe 入口，端口 8500 |
+| `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket、统一网关 Socket 目录 |
+| `app/ui/config` | 两个入口：桌面 iframe 入口（端口 8500）+ 统一网关入口（`/app/yun139-downloader`，默认隐藏） |
 | `app/ui/images/icon_64.png`、`icon_256.png` | 入口图标（生成，不入库） |
 
 仓库侧与之配套的构建工具：
@@ -34,8 +34,8 @@
 | 数据 | 路径 |
 |---|---|
 | 配置、任务、日志、密钥 | `/var/apps/yun139-downloader/var/data`（`${TRIM_PKGVAR}/data`） |
-| 下载成品 | `/var/apps/yun139-downloader/shares/downloads`（文件管理器可见） |
-| 第二个下载落点 | `/var/apps/yun139-downloader/shares/downloads2`，安装向导或应用设置里的「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
+| 下载成品 | `/var/apps/yun139-downloader/share/downloads`（文件管理器可见） |
+| 第二个下载落点 | `/var/apps/yun139-downloader/share/downloads2`，安装向导或应用设置里的「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
 
 v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
@@ -44,6 +44,24 @@ v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/moun
 
 `downloads` 共享目录里文件名冲突、删除等仍由面板控制；卸载应用时是否保留该共享目录，
 按 fnOS 应用中心的卸载提示处理。
+
+## 统一网关（v1.2.6 起）
+
+官方 FAQ 建议应用优先接入统一网关，这样桌面入口走 NAS 自己的域名和证书，不用额外开端口。
+
+| 环节 | 落点 |
+|---|---|
+| 入口声明 | `app/ui/config` 的 `yun139-downloader.gateway`：`gatewayPrefix=/app/yun139-downloader`、`gatewaySocket=app.sock` |
+| Socket | `${TRIM_APPDEST}/app.sock`（容器内 `/app/target/app.sock`，compose 把 `${TRIM_APPDEST}` 挂成 `/app/target`） |
+| 容器内 | `docker/entrypoint.py` 用线程在同进程里把 Socket 字节转给 uvicorn 端口，一个进程一份内存状态 |
+| 应用内 | `app/main.py` 的 `GatewayPrefix` 中间件剥掉前缀，页面全部用相对路径，静态资源与接口都跟着前缀走 |
+
+要点：
+
+- 网关入口默认 `noDisplay: true`，桌面仍用端口入口；确认网关可用后把 `noDisplay` 去掉即可切过去。
+- Socket 目录不可写（`target` 属主不是包用户时）只告警跳过，端口入口照常工作，不会把应用卡死。
+- 前缀剥离发生在鉴权之前，剥完仍然走原来的会话校验，`/app/yun139-downloader/api/*` 未登录一样 401。
+- `tests/gateway_smoke.py` 覆盖这些点：307 补斜杠、相对路径、静态资源、未登录 401、Socket 全链路、权限 666。
 
 ## 开放 API
 
@@ -77,12 +95,12 @@ chmod +x fnpack && sudo mv fnpack /usr/local/bin/fnpack
 `linux/amd64` + `linux/arm64`，推送到：
 
 ```
-ghcr.io/cfm-tx/yun139-downloader:1.0.1
+ghcr.io/cfm-tx/yun139-downloader:1.2.6
 ghcr.io/cfm-tx/yun139-downloader:latest
 ```
 
 首次发布后需要在 GitHub 的 Package 设置里把可见性改为 **Public**，否则 fnOS 拉取镜像会失败。
-镜像 tag 由 `docker/metadata-action` 按 git tag 生成（`v1.0.1` → `1.0.1`），workflow 不再写死版本号；
+镜像 tag 由 `docker/metadata-action` 按 git tag 生成（`v1.2.6` → `1.2.6`），workflow 不再写死版本号；
 发新版本时同步修改两处：`app/__init__.py` 的 `__version__` 与 `fnos/yun139-downloader/manifest` 的 `version`，
 再同步 `fnos/yun139-downloader/app/docker/docker-compose.yaml` 里的 image tag。
 
@@ -118,7 +136,8 @@ fnpack build
 3. 登录后下载一个小文件，确认成品落在 `downloads` 共享目录。
 4. 应用中心停止/启动，`cmd/main status` 返回正确状态。
 5. 诊断包里 `runtime.json` 出现 `fnos` 字段；没有该字段说明 token 或 socket 未注入。
-6. 卸载/升级后 `/var/apps/yun139-downloader/var/data` 配置与密钥仍在。
+6. 桌面入口与服务端口都通；如启用网关入口，确认 `/app/yun139-downloader/` 能打开。
+7. 卸载/升级后 `/var/apps/yun139-downloader/var/data` 配置与密钥仍在。
 
 ## 已知边界
 

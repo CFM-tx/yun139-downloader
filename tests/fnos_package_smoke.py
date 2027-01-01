@@ -87,6 +87,68 @@ for name, size in (("ICON.PNG", 64), ("ICON_256.PNG", 256)):
     assert int.from_bytes(raw[16:20], "big") == size
 print("[OK] 图标：64 / 256 PNG")
 
+# 图标规范（官方 icon 页）：RGBA、四角留白、圆角矩形主体、≤1024KB、两档同一视觉
+from PIL import Image  # noqa: E402
+
+for name, size, radius in (("ICON.PNG", 64, 14), ("ICON_256.PNG", 256, 56)):
+    f = PKG / name
+    assert f.stat().st_size <= 1024 * 1024, f"{name} 超过 1024KB"
+    im = Image.open(f)
+    assert im.format == "PNG" and im.mode == "RGBA", (im.format, im.mode)
+    assert im.size == (size, size), im.size
+    corners = [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)]
+    assert all(im.getpixel(p)[3] == 0 for p in corners), f"{name} 四角没有留白（圆角没做）"
+    # 圆角半径按对角线首个半透明以上的像素估：r(1-1/√2)，允许 ±2px
+    first = next(d for d in range(size // 2) if im.getpixel((d, d))[3] >= 128)
+    want = radius * (1 - 1 / 2 ** 0.5)
+    assert abs(first - want) <= 2.5, (name, first, want)
+    # 主体不能贴边满铺：顶边中点要实心，说明不是整图缩了一圈
+    assert im.getpixel((size // 2, 0))[3] == 255, f"{name} 顶边中点不实心"
+print("[OK] 图标规范：RGBA / 四角留白 / 圆角≈22% / 单张 <1024KB")
+
+# 包内四处图标必须字节一致，避免入口图标和包图标是两个版本
+ui_imgs = PKG / "app" / "ui" / "images"
+for pkg_icon, ui_icon in (("ICON.PNG", "icon_64.png"), ("ICON_256.PNG", "icon_256.png")):
+    assert (PKG / pkg_icon).read_bytes() == (ui_imgs / ui_icon).read_bytes(), (pkg_icon, ui_icon)
+print("[OK] 包图标与入口图标字节一致")
+
+# 统一网关入口：prefix 必须是 /app/{appname}，socket 只写文件名
+gw = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]["yun139-downloader.gateway"]
+assert gw["gatewayPrefix"] == "/app/" + manifest["appname"], gw
+assert gw["gatewaySocket"] == "app.sock" and "/" not in gw["gatewaySocket"], gw
+assert gw["url"] == gw["gatewayPrefix"] + "/", gw
+assert gw["type"] == "iframe" and gw["allUsers"] is True, gw
+assert gw["icon"] == "images/icon_{0}.png", gw
+assert gw.get("noDisplay") is True, "网关入口默认不在桌面多摆一个图标"
+assert "${TRIM_APPDEST}:/app/target:rw" in compose, "网关 Socket 要落在安装目录里，必须挂进容器"
+assert "GATEWAY_SOCK: /app/target/app.sock" in compose, "容器内 Socket 路径要与挂载对应"
+print("[OK] 统一网关入口：prefix/socket/挂载/环境变量对齐")
+
+# 生命周期脚本禁用硬编码 /var/apps（官方 environment-variables 页明确要求用 TRIM_*）
+for script in sorted((PKG / "cmd").glob("*")):
+    if not script.is_file():
+        continue
+    for ln in script.read_text("utf-8").splitlines():
+        code = ln.split("#", 1)[0]
+        assert "/var/apps/" not in code, f"{script.name} 里写死了应用目录：{ln.strip()}"
+print("[OK] cmd/ 脚本全部用 TRIM_* 变量定位目录，无硬编码 /var/apps")
+
+# wizard 字段名不能撞 TRIM_ 前缀（会被平台变量覆盖）
+for wf in ("install", "config"):
+    text = (PKG / "wizard" / wf).read_text("utf-8")
+    for field in re.findall(r'"?name"?\s*:\s*"([^"]+)"', text):
+        assert not field.upper().startswith("TRIM_"), f"{wf} 字段 {field} 撞了平台变量前缀"
+print("[OK] wizard 字段名不占用 TRIM_ 前缀")
+
+# api-scope 只声明真正会调用的接口
+scope = json.loads((PKG / "config" / "resource").read_text())
+assert scope["api-scope"] == ["trim.system.getPlatformConfig"], scope["api-scope"]
+fnos_src = (ROOT / "app" / "fnos.py").read_text("utf-8")
+assert '"trim.system.getPlatformConfig"' in fnos_src
+assert "Bearer" in fnos_src and "TRIM_API_TOKEN" in fnos_src
+assert "reqId" in fnos_src and 'f"{APP_NAME}-{next(_REQ_SEQ)}"' in fnos_src, "reqId 需要每次唯一"
+print("[OK] api-scope 与 app/fnos.py 调用一致，reqId 每次唯一")
+
 for page in ("privacy.html", "terms.html"):
     assert (ROOT / "app" / "static" / page).exists(), page
 print("[OK] 隐私政策与用户协议页面存在")

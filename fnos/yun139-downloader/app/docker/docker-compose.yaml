@@ -1,7 +1,7 @@
 services:
   yun139-downloader:
     # 版本号要和 manifest 的 version 一致；升级时两处一起改
-    image: ghcr.io/cfm-tx/yun139-downloader:1.2.5
+    image: ghcr.io/cfm-tx/yun139-downloader:1.2.6
     container_name: yun139-downloader
     restart: unless-stopped
     ports:
@@ -14,6 +14,9 @@ services:
       FNOS_APP_NAME: yun139-downloader
       NAS_TYPE: fnos
       TRIM_API_TOKEN: ${TRIM_API_TOKEN:-}
+      # 统一网关：入口把请求转发到 ${TRIM_APPDEST}/app.sock，容器内把它转给 uvicorn 端口。
+      # 目录不可写时启动只告警，端口入口照旧可用。
+      GATEWAY_SOCK: /app/target/app.sock
       PANEL_FRAME_ANCESTORS: "'self' http://192.168.1.200:* https://nas.fnos88.xyz https://*.fnos88.xyz"
       # 不写死 PUID/PGID：飞牛的包用户 uid/gid 因机器而异（实测 960:955），
       # 写死 1000/1001 会让 /data（700，属主 960）不可写 → 启动自检 fatal、无限重启。
@@ -31,3 +34,5 @@ services:
       # 面板「下载设置 → 下载目录」会把 /downloads2 一起列出
       - "${wizard_download_dir2:-/var/apps/yun139-downloader/share/downloads2}:/downloads2"
       - "/var/run/trim_open_gateway_apiscope.socket:/var/run/trim_open_gateway_apiscope.socket:ro"
+      # 统一网关的 Socket 必须落在应用安装目录里，把 target 挂进容器让服务自己创建
+      - "${TRIM_APPDEST}:/app/target:rw"

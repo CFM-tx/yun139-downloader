@@ -7,11 +7,24 @@
 set -u
 
 LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+APP_NAME="${TRIM_APPNAME:-yun139-downloader}"
 APP_ROOT="${TRIM_APPDEST:-}"
 case "$APP_ROOT" in
     */target) APP_ROOT="${APP_ROOT%/target}" ;;
 esac
-SHARE_ROOT="/var/apps/yun139-downloader/share"   # 与 compose 挂载路径一致
+if [ -z "$APP_ROOT" ]; then
+    # 官方建议所有目录都用 TRIM_* 变量推导，不要在脚本里写死路径。
+    # TRIM_PKGVAR 形如 <应用目录>/var，去掉末尾的 /var 就是应用目录。
+    APP_ROOT="${TRIM_PKGVAR:-}"
+    APP_ROOT="${APP_ROOT%/var}"
+fi
+SHARE_ROOT="$APP_ROOT/share"   # 与 compose 的默认挂载路径一致
+
+if [ -z "$APP_ROOT" ]; then
+    # 拿不到安装目录就什么都不做：宁可不建软链，也不去猜一个路径
+    echo "[yun139] 缺少 TRIM_APPDEST / TRIM_PKGVAR，跳过共享目录准备" >&2
+    exit 0
+fi
 
 say() {
     echo "[yun139] $*" >>"$LOG" 2>/dev/null

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""容器入口：按需降权，并统一处理监听端口与反代真实 IP。
+"""容器入口：按需降权，处理监听端口、反代真实 IP 与飞牛统一网关 Socket。
 
 真实部署有两个诉求：
 1. 群晖/飞牛/Unraid 习惯用 PUID/PGID 指定落盘属主，而不是让 compose 写 user:；
@@ -18,7 +18,11 @@
 from __future__ import annotations
 
 import os
+import socket
+import socketserver
 import sys
+import threading
+from pathlib import Path
 
 
 def _ensure_passwd(uid: int, gid: int) -> None:
@@ -96,22 +100,94 @@ def drop_privileges() -> None:
     print(f"[入口] 已按{source}降权到 uid={uid} gid={gid}", flush=True)
 
 
+def _pipe(src, dst) -> None:
+    """单向搬运字节，读到 EOF 时把对端写端关掉，让 HTTP keep-alive 正常收尾。"""
+    try:
+        while True:
+            chunk = src.recv(65536)
+            if not chunk:
+                break
+            dst.sendall(chunk)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+class _GatewayHandler(socketserver.BaseRequestHandler):
+    """统一网关把请求送进 Unix Socket，这里原样转给容器内的 uvicorn 端口。"""
+
+    def handle(self) -> None:
+        try:
+            upstream = socket.create_connection(("127.0.0.1", self.server.tcp_port),
+                                                timeout=15)
+        except OSError as e:
+            print(f"[入口] 统一网关转发失败：{e}", file=sys.stderr, flush=True)
+            return
+        upstream.settimeout(None)
+        self.request.settimeout(None)
+        back = threading.Thread(target=_pipe, args=(self.request, upstream),
+                                daemon=True, name="gateway-back")
+        back.start()
+        _pipe(upstream, self.request)
+        back.join(timeout=5)
+        try:
+            upstream.close()
+        except OSError:
+            pass
+
+
+class _GatewayServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    tcp_port = 0
+
+
+def start_gateway_proxy(sock_path: str, tcp_port: int) -> bool:
+    """在 ${TRIM_APPDEST}/app.sock 上监听，把字节转给容器内的端口。
+
+    失败只告警：统一网关入口不可用，但端口入口照常工作，
+    不能因为一个可选入口把整个应用卡住。
+    """
+    path = Path(sock_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        server = _GatewayServer(str(path), _GatewayHandler)
+        os.chmod(path, 0o666)          # 网关进程可能以别的用户身份连接
+    except OSError as e:
+        print(f"[入口] 统一网关 Socket 不可用（{path}：{e}），"
+              "该入口会被跳过，端口入口不受影响", file=sys.stderr, flush=True)
+        return False
+    server.tcp_port = tcp_port
+    threading.Thread(target=server.serve_forever, daemon=True,
+                     name="gateway-sock").start()
+    print(f"[入口] 统一网关 Socket 已就绪：{path} → 127.0.0.1:{tcp_port}", flush=True)
+    return True
+
+
 def main() -> None:
     drop_privileges()
-    port = (os.environ.get("PORT") or "8500").strip()
+    port = int((os.environ.get("PORT") or "8500").strip() or "8500")
     forwarded = (os.environ.get("FORWARDED_ALLOW_IPS") or "127.0.0.1").strip()
-    cmd = [
-        "uvicorn",
+    sock_path = (os.environ.get("GATEWAY_SOCK") or "").strip()
+    if sock_path:
+        start_gateway_proxy(sock_path, port)
+    # 一个进程、一份内存状态：端口由 uvicorn 自己监听，网关 Socket 只是把字节原样转进来。
+    # 用 uvicorn 的编程接口而不是 exec，是为了让上面的转发线程留在同一进程里。
+    import uvicorn
+
+    uvicorn.Server(uvicorn.Config(
         "app.main:app",
-        "--host", "0.0.0.0",
-        "--port", port,
-        "--proxy-headers",
-        "--forwarded-allow-ips", forwarded,
-        "--no-server-header",
-    ]
-    # 允许 CMD 追加参数覆盖上面的默认值（后写的同名参数生效）
-    cmd.extend(sys.argv[1:])
-    os.execvp(cmd[0], cmd)
+        host="0.0.0.0",
+        port=port,
+        proxy_headers=True,
+        forwarded_allow_ips=forwarded,
+        server_header=False,
+    )).run()
 
 
 if __name__ == "__main__":

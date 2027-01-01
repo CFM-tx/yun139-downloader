@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 
@@ -13,6 +14,10 @@ import httpx
 
 SOCKET = Path("/var/run/trim_open_gateway_apiscope.socket")
 APP_NAME = os.environ.get("FNOS_APP_NAME", "yun139-downloader")
+
+# 官方要求 reqId 每次调用唯一，便于平台侧串联请求与响应；这里用单调计数拼接前缀，
+# 既唯一又不必依赖时间精度（同一毫秒内多次调用也不会撞号）。
+_REQ_SEQ = itertools.count(1)
 
 
 def available() -> bool:
@@ -25,7 +30,7 @@ def platform_config(timeout: float = 5.0) -> dict:
     if not token or not SOCKET.exists():
         return {}
     payload = {
-        "reqId": "yun139-downloader",
+        "reqId": f"{APP_NAME}-{next(_REQ_SEQ)}",
         "req": "trim.system.getPlatformConfig",
         "appName": APP_NAME,
         "data": {},
