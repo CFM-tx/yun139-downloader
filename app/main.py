@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -10,11 +11,14 @@ import os
 import platform
 import re
 import shutil
+import smtplib
+import ssl
 import sys
 import tempfile
 import time
 import zipfile
 from contextlib import asynccontextmanager
+from email.message import EmailMessage
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -89,18 +93,20 @@ async def lifespan(app: FastAPI):
         logs.add("warn", "面板密码已按 PANEL_RESET_PASSWORD 重置",
                  "重置开关生效一次；请记下新密码后移除该环境变量，避免每次重启都重置。")
         print(f"[启动] 已按 PANEL_RESET_PASSWORD 重置面板密码：{reset_pw}\n"
-              "[启动] 新密码同时写在 data/panel_password.txt；请登录后改掉，并移除 PANEL_RESET_PASSWORD。",
+              "[启动] 请立即登录并修改密码，随后移除 PANEL_RESET_PASSWORD。",
               flush=True)
     auth.init()
     new_password = auth.fresh_password()
     if new_password:
-        logs.add("warn", "已生成面板初始密码",
-                 f"账号 {auth.username()}，为防止面板被公网访问时裸奔；初始密码已写入 "
-                 "文件管理中的 data/panel_password.txt，登录后请在「登录与密码」里改掉。")
-        print(f"[启动] 面板初始账号 {auth.username()}，初始密码：{new_password}\n"
-              "[启动] 打开面板用账号密码登录；密码也写在 data/panel_password.txt（改密码后该文件会自动删除）。",
-              flush=True)
-    if not auth.enabled():
+        logs.add("warn", "面板密码已初始化",
+                 f"账号 {auth.username()}，密码来自 PANEL_PASSWORD 或应急重置；请登录后修改。")
+        print(f"[启动] 面板账号 {auth.username()}，当前密码：{new_password}\n"
+              "[启动] 请立即登录并修改密码。", flush=True)
+    if auth.setup_pending():
+        logs.add("warn", "等待首次设置面板密码",
+                 "账号尚未设置密码；打开面板后按引导设置。未完成设置前，业务接口不会开放。")
+        print("[启动] 面板尚未设置密码，请打开网页完成首次设置。", flush=True)
+    elif not auth.enabled():
         logs.add("error", "面板账号未就绪",
                  "账号文件写入失败（数据目录不可写？），面板将拒绝所有接口访问。")
         print("[启动] 错误：面板账号文件不可用，接口会被拒绝；请检查数据目录权限。",
@@ -135,7 +141,10 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # 未设置时仍然发送 X-Frame-Options: DENY，避免公网被任意站点套框。
 FRAME_ANCESTORS = os.environ.get("PANEL_FRAME_ANCESTORS", "").strip()
 # 无需登录即可访问的接口：登录页要拿版本号、判断登录状态、提交账号密码
-PUBLIC_API = {"/api/version", "/api/session", "/api/login", "/api/reset-help"}
+PUBLIC_API = {
+    "/api/version", "/api/session", "/api/setup", "/api/login", "/api/reset-help",
+    "/api/recovery/start", "/api/recovery/verify",
+}
 
 
 def _client_ip(request: Request) -> str:
@@ -305,28 +314,146 @@ async def session_state(request: Request):
     """登录页用它判断要不要显示账号密码框。"""
     sid = request.cookies.get(auth.SESSION_COOKIE) or ""
     ok = auth.session_valid(sid)
+    setup_pending = auth.setup_pending()
     return {"authenticated": ok, "username": auth.username() if ok else "",
             "account_ready": auth.enabled(), "version": __version__,
-            # 初始明文还在，说明用户还没改过密码：登录页才提示去看这个文件
-            "initial_password_pending": auth.password_file().exists()}
+            "recovery": auth.recovery_public(),
+            "setup_pending": setup_pending,
+            # 兼容旧前端字段：1.2.5 起不再生成明文密码文件。
+            "initial_password_pending": setup_pending}
 
 
 @app.get("/api/reset-help")
 async def reset_help():
     """忘记密码时该怎么做：给登录页展示，只说明操作，不提供任何绕过入口、也不暴露安装路径。"""
+    recovery = auth.recovery_public()
+    steps = [
+        "打开飞牛「文件管理」，进入应用数据目录 data（应用中心 → 139 下载器 → 应用文件，"
+        "里面的 panel_account.json 就是账号文件）。",
+        "删除 panel_account.json，然后在应用中心把 139 下载器「重启」。",
+        "重启后打开面板，按页面引导重新设置密码；不会再生成 panel_password.txt。",
+        "也可以在应用设置里临时加环境变量 PANEL_RESET_PASSWORD=1 再重启，"
+        "启动日志会输出一次性随机密码；重置成功后请把该变量删掉。",
+        "若已配置邮箱找回，可直接使用「忘记密码」接收验证码，无需操作 NAS 文件。",
+    ]
     return {
         "username": auth.username(),
-        "steps": [
-            "打开飞牛「文件管理」，进入应用数据目录 data（应用中心 → 139 下载器 → 应用文件，"
-            "里面的 panel_account.json 就是账号文件）。",
-            "删除 panel_account.json，然后在应用中心把 139 下载器「重启」。",
-            "重启后会生成新的初始密码，写在同目录的 panel_password.txt 里。用它登录，"
-            "登录后立刻在「设置 → 登录与密码」改成自己的密码。",
-            "也可以在应用设置里临时加环境变量 PANEL_RESET_PASSWORD=1 再重启，效果相同；"
-            "重置成功后请把该变量删掉。",
-        ],
-        "note": "重置必须能操作 NAS 上的文件或应用设置（等同于管理员权限），面板本身不提供无验证的找回入口。",
+        "recovery_enabled": recovery.get("enabled"),
+        "recovery_email": recovery.get("email_masked"),
+        "steps": steps,
+        "note": "未配置邮箱找回时，重置必须能操作 NAS 上的文件或应用设置（等同于管理员权限），面板本身不提供无验证的找回入口。",
     }
+
+
+def _send_recovery_email(email: str, code: str) -> None:
+    recovery = auth.recovery_config() or {}
+    smtp = recovery.get("smtp") or {}
+    host = str(smtp.get("host") or "")
+    port = int(smtp.get("port") or 0)
+    username = str(smtp.get("username") or "")
+    password = str(smtp.get("password") or "")
+    sender = str(smtp.get("sender") or username)
+    msg = EmailMessage()
+    msg["Subject"] = "139 下载器面板密码找回验证码"
+    msg["From"] = sender
+    msg["To"] = email
+    msg.set_content(
+        "你正在重置 139 下载器面板密码。\n\n"
+        f"验证码：{code}\n"
+        f"有效期：{auth.RECOVERY_CODE_TTL // 60} 分钟。\n\n"
+        "如果不是你本人操作，请忽略本邮件，密码不会被修改。"
+    )
+    context = ssl.create_default_context()
+    if bool(smtp.get("ssl", True)):
+        with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as server:
+            server.login(username, password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            if bool(smtp.get("starttls", False)):
+                server.starttls(context=context)
+            server.login(username, password)
+            server.send_message(msg)
+
+
+@app.post("/api/recovery/start")
+async def recovery_start(request: Request, payload: dict = Body(...)):  # noqa: B008
+    """未登录发起邮箱验证码。只允许已配置的找回邮箱，不回显完整邮箱。"""
+    ip = _client_ip(request)
+    wait = auth.client_cooldown(ip)
+    if wait:
+        raise HTTPException(429, f"操作过于频繁，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(int(wait))})
+    email = str(payload.get("email") or "").strip().lower()
+    recovery = auth.recovery_config()
+    if not recovery:
+        raise HTTPException(400, "尚未配置邮箱找回，请使用 NAS 文件重置")
+    if str(recovery.get("email") or "").lower() != email:
+        # 不暴露邮箱是否存在；统一返回相同提示，避免枚举。
+        raise HTTPException(400, "邮箱与已配置的找回邮箱不一致")
+    try:
+        code, resend = auth.create_recovery_code(email)
+    except ValueError as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": "60"})
+    try:
+        send_recovery_email = globals()["_send_recovery_email"]
+        await asyncio.to_thread(send_recovery_email, email, code)
+    except Exception as e:  # noqa: BLE001
+        logs.add("error", "找回验证码邮件发送失败", f"来源 {ip}：{e}")
+        raise HTTPException(502, f"邮件发送失败，请检查 SMTP 配置：{type(e).__name__}")
+    logs.add("info", "已发送密码找回验证码", f"邮箱 {auth.mask_email(email)}，来源 {ip}")
+    return {"ok": True, "email_masked": auth.mask_email(email), "resend_after": resend}
+
+
+@app.post("/api/recovery/verify")
+async def recovery_verify(request: Request, payload: dict = Body(...)):  # noqa: B008
+    """校验验证码并设置新密码；成功后撤销全部会话。"""
+    ip = _client_ip(request)
+    wait = auth.client_cooldown(ip)
+    if wait:
+        raise HTTPException(429, f"操作过于频繁，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(int(wait))})
+    email = str(payload.get("email") or "").strip().lower()
+    code = str(payload.get("code") or "").strip()
+    new_password = str(payload.get("new_password") or "")
+    confirm = str(payload.get("confirm_password") or new_password)
+    if new_password != confirm:
+        raise HTTPException(400, "两次输入的新密码不一致")
+    try:
+        kicked = auth.reset_password_by_email(email, code, new_password)
+    except PermissionError as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": "900"})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"账号文件写入失败：{e.strerror or e}")
+    logs.add("success", "通过邮箱验证码重置面板密码",
+             f"邮箱 {auth.mask_email(email)}，来源 {ip}，撤销会话 {kicked} 个")
+    return {"ok": True, "kicked": kicked}
+
+
+@app.post("/api/setup")
+async def panel_setup(request: Request, payload: dict = Body(...)):  # noqa: B008
+    """首次使用：在未设置密码时创建面板密码并直接建立会话。"""
+    ip = _client_ip(request)
+    if not auth.setup_pending():
+        raise HTTPException(409, "面板密码已经设置")
+    password = str(payload.get("password") or "")
+    confirm = str(payload.get("confirm_password") or password)
+    if password != confirm:
+        raise HTTPException(400, "两次输入的密码不一致")
+    try:
+        auth.complete_setup(password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"账号文件写入失败：{e.strerror or e}")
+    sid = auth.create_session(ip, request.headers.get("user-agent") or "")
+    logs.add("success", "首次面板密码设置完成", f"账号 {auth.username()}，来源 {ip}")
+    resp = JSONResponse({"ok": True, "username": auth.username()})
+    resp.set_cookie(auth.SESSION_COOKIE, sid,
+                    **_session_cookie_kwargs(request, auth.SESSION_ABS_SEC))
+    return resp
 
 
 @app.post("/api/login")
@@ -334,6 +461,8 @@ async def panel_login(request: Request, payload: dict = Body(...)):  # noqa: B00
     ip = _client_ip(request)
     user = str(payload.get("username") or "").strip()
     password = str(payload.get("password") or "")
+    if auth.setup_pending():
+        raise HTTPException(409, "请先完成首次密码设置")
     if not auth.enabled():
         raise HTTPException(503, "面板账号文件不可用，请检查数据目录权限后重启应用")
     wait = auth.client_cooldown(ip)
@@ -390,6 +519,35 @@ async def change_panel_password(request: Request, payload: dict = Body(...)):  #
     logs.add("success", "面板密码已修改",
              f"账号 {auth.username()}，已让其它 {kicked} 个登录会话失效")
     return {"ok": True, "kicked": kicked, "username": auth.username()}
+
+
+@app.get("/api/recovery")
+async def get_recovery():
+    """登录后读取邮箱找回配置；授权码只返回是否已设置。"""
+    return auth.recovery_public()
+
+
+@app.put("/api/recovery")
+async def save_recovery(request: Request, payload: dict = Body(...)):  # noqa: B008
+    """登录后保存 SMTP 与找回邮箱。授权码留空表示沿用原授权码。"""
+    email = str(payload.get("email") or "").strip()
+    smtp = payload.get("smtp") if isinstance(payload.get("smtp"), dict) else {}
+    password = str(payload.get("password") or "")
+    try:
+        data = auth.save_recovery(email, smtp, password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"账号文件写入失败：{e.strerror or e}")
+    logs.add("success", "已保存邮箱找回配置", f"邮箱 {auth.mask_email(email)}")
+    return {"ok": True, "recovery": data}
+
+
+@app.delete("/api/recovery")
+async def delete_recovery():
+    auth.clear_recovery()
+    logs.add("info", "已关闭邮箱找回")
+    return {"ok": True, "recovery": auth.recovery_public()}
 
 
 # ---------- 版本检查 ----------
@@ -583,7 +741,7 @@ async def set_config(payload: dict = Body(...)):  # noqa: B008
     return {"ok": True}
 
 
-@app.post("/api/setup")
+@app.post("/api/yun139-setup")
 async def setup(payload: dict = Body(...)):  # noqa: B008
     """两种登录：粘贴授权串，或用邮箱 Cookie + 手机号快速登录。"""
     c = cfg()

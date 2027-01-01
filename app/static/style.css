@@ -846,6 +846,11 @@ html[data-theme="dark"] .login-error.info{background:rgba(64,120,255,.18);color:
   font-size:11.5px;
 }
 html[data-theme="dark"] .login-foot code{background:rgba(47,107,255,.18);color:#9dbcff}
+.setup-tip{
+  margin:0 0 4px;padding:10px 12px;border-radius:12px;
+  background:var(--blue-weak);color:var(--text);font-size:13px;line-height:1.6;
+}
+html[data-theme="dark"] .setup-tip{background:rgba(47,107,255,.12)}
 
 .login-help{
   background:transparent;border:none;color:var(--blue);font-size:13px;padding:2px;
@@ -865,3 +870,19 @@ html[data-theme="dark"] .login-help:hover{background:transparent;color:#8fb2ff}
 .login-helpbox li{margin:6px 0}
 .login-helpbox .lh-note{color:var(--muted);margin-top:8px}
 html[data-theme="dark"] .login-helpbox{background:rgba(47,107,255,.12);border-color:rgba(47,107,255,.3)}
+
+.recovery-box{
+  border:1px solid var(--line);border-radius:14px;padding:13px;background:var(--bg-soft,#f8fafc);
+  display:flex;flex-direction:column;gap:12px;margin-top:4px;
+}
+.recovery-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.recovery-head b{font-size:13px}
+.recovery-head .hint{margin-top:3px}
+#recoveryForm{display:flex;flex-direction:column;gap:10px}
+.recovery-grid{display:grid;grid-template-columns:1fr 120px;gap:10px}
+.recovery-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.recovery-login{display:flex;flex-direction:column;gap:10px;width:100%}
+.recovery-step{display:flex;flex-direction:column;gap:10px}
+.recovery-step .login-btn{margin-top:0}
+@media (max-width:520px){.recovery-grid{grid-template-columns:1fr}}
+html[data-theme="dark"] .recovery-box{background:rgba(255,255,255,.035)}

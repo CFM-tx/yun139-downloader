@@ -259,11 +259,11 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 - **下载设置**：同名文件可改名 / 覆盖 / 跳过；可设磁盘预留、全局 MB/s 限速、重试次数与间隔、浏览器通知；历史任务超过上限会自动清记录，不删成品。
 - **日志与诊断**：顶栏「日志」查看运行事件，支持搜索、级别筛选和诊断包下载；诊断包会脱敏授权串与 Cookie。
 
-## 面板登录：账号 + 密码（v1.2.0 起）
+## 面板登录：首次自定义密码（v1.2.5 起）
 
 - 面板只接受**账号 + 密码**登录，默认账号 `admin`。没有访问令牌，也没有能拼进 URL 或请求头的共享口令。
-- 首次启动会随机生成初始密码，写在 `apps/yun139-downloader/var/data/panel_password.txt`（权限 600，容器内 `/data/panel_password.txt`）。
-  登录后请立刻在「设置 → 登录与密码」改成自己的密码，改完这个明文文件会自动删除。
+- 首次打开面板时进入设置页，由用户自定义密码；设置成功后自动登录。系统不再随机生成密码，也不再写 `panel_password.txt`。
+- 无人值守部署可通过 `PANEL_PASSWORD` 直接初始化；该变量只用于首次创建或应急重置，后续以 `/data/panel_account.json` 为准。
 - 账号文件 `/data/panel_account.json` 只存 PBKDF2-HMAC-SHA256（20 万次迭代）+ 随机盐的派生值，不存明文密码。
 - 会话用 HttpOnly + SameSite=Lax 的 cookie，30 分钟无操作失效、最长 7 天；应用重启后需要重新登录。
   同一账号可以在手机和电脑同时登录，改密码会把其它设备踢下线。
@@ -272,17 +272,26 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 
 ### 忘记密码
 
-1. **文件方式**：文件管理里删掉 `data/panel_account.json` → 应用中心「重启」→ 新的初始密码写进 `data/panel_password.txt`。
-2. **环境变量方式**：应用设置里临时加 `PANEL_RESET_PASSWORD=1` 重启一次（密码取 `PANEL_PASSWORD`，为空则随机生成）；重置完把变量删掉。
+已配置邮箱找回时：
+
+1. 在「设置 → 登录与密码 → 邮箱找回」填写找回邮箱和 SMTP 信息。
+2. 登录页点「忘记密码？」，输入已配置邮箱并获取验证码。
+3. 输入验证码和新密码；成功后所有会话失效，需要用新密码重新登录。
+
+未配置邮箱时，只能通过具备 NAS 管理员权限的本地方式重置：
+
+1. **文件方式**：文件管理里删掉 `data/panel_account.json` → 应用中心「重启」→ 打开面板重新设置密码。
+2. **环境变量方式**：应用设置里临时加 `PANEL_RESET_PASSWORD=1` 重启一次（密码取 `PANEL_PASSWORD`，为空则随机生成并输出到启动日志）；重置完把变量删掉。
 3. **命令行方式**：容器内执行 `python -m app.reset_password`（生成 12 位随机密码）或 `python -m app.reset_password 你的新密码`。
 
-这三条都需要能操作 NAS 上的文件或应用设置（等同于管理员权限），面板本身不提供无验证的找回入口。
-登录页的「忘记密码?」会直接展开第 1、2 条的操作步骤。
+本地重置会清除账号文件、登录会话、邮箱验证码和邮箱找回配置；重置后的一次性密码只显示在启动日志或命令行输出中，不写入明文文件。
+登录页的「忘记密码?」会根据邮箱配置展示对应步骤。
 
-### 升级到 1.2.0 时
+### 升级到 1.2.5 时
 
+已有账号的用户可继续使用原密码登录；旧版遗留的 `panel_password.txt` 会在启动、改密或重置时清理。
 旧版的 `access_token_settings.json` / `panel_auth.json` 是单向哈希，无法换成密码，启动时会改名为
-`.migrated-<时间戳>` 停用，并生成新的初始密码 —— 用 `data/panel_password.txt` 里的密码登录一次即可。
+`.migrated-<时间戳>` 停用；若没有可用账号，面板会进入首次设置流程。
 - 授权串与 `mail_cookies` 在 `config.json` 里是 AES-256-GCM 密文，密钥单独存 `/data/.config_key`（600）。只拷走 `config.json` 拿不到凭据；但能同时读到密钥文件的 root 仍可解密，这是自托管的能力边界。
 - 备份 `/data` 时请把 `config.json` 与 `.config_key` 一起备份，否则恢复后需要重新登录。
 - 分享记录接口不再回传提取码，只返回 `has_password`，打开时由服务端取。
@@ -299,8 +308,8 @@ docker run -d --name yun139-downloader --restart unless-stopped \
 | `DOWNLOAD_ROOT` | `/downloads` | 落盘目录 |
 | `MAX_TASKS` | 2 | 同时下载任务数 |
 | `THREADS` | 8 | 单任务分段线程（建议 4–8） |
-| `PANEL_PASSWORD` | 空 | 面板初始密码的来源（首次创建账号时用）；为空则随机生成。改过密码后以 `/data/panel_account.json` 为准 |
-| `PANEL_PASSWORD_FILE` | 空 | 从文件读初始密码（compose secrets / docker secret），优先于明文变量 |
+| `PANEL_PASSWORD` | 空 | 无人值守首次初始化或应急重置时使用；未设置时由面板首次设置页自定义。改过密码后以 `/data/panel_account.json` 为准 |
+| `PANEL_PASSWORD_FILE` | 空 | 从文件读初始密码（compose secrets / docker secret），优先于明文变量；只用于初始化，不生成明文密码文件 |
 | `PANEL_USERNAME` | `admin` | 面板账号名 |
 | `PANEL_RESET_PASSWORD` | 空 | 设为 `1` 时启动即重置一次密码（忘记密码用），重置后请删掉该变量 |
 | `PUID` / `PGID` | 空 | 以 root 启动时降权到该 UID:GID；已在 compose 写了 `user:` 时忽略 |

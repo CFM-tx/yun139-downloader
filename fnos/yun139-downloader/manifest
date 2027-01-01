@@ -1,8 +1,8 @@
 appname=yun139-downloader
-version=1.2.0
+version=1.2.5
 display_name=139 下载器
 desc=把移动云盘（139）文件直接下载到飞牛本地盘，支持多线程分段、断点续传、任务队列、分享链接与同步任务。
-changelog=面板认证改为账号 + 密码登录：取消访问令牌与 x-panel-key 口令方式，密码只存 PBKDF2 派生值，首次启动的初始密码写在 data/panel_password.txt；补上忘记密码重置（删账号文件重启 / 环境变量 / 命令行）；新增登录限速、CSRF 同源校验、HTTPS 下 Secure cookie 与 HSTS；另修点菜单文字没反应、账号弹窗关闭按钮指错弹窗、深色下主按钮看不清、长表单按钮被切掉等问题。
+changelog=新增邮箱找回：登录后可配置找回邮箱与 SMTP 授权码，忘记密码时通过邮箱验证码重置；未配置邮箱时仍可通过 NAS 文件、环境变量或命令行重置。SMTP 授权码加密存储，验证码限时、限次并限速，重置成功后撤销全部会话。
 source=thirdparty
 platform=all
 maintainer=CFM-tx

@@ -68,32 +68,51 @@ function showLogin(message, tone) {
   }
   const user = $('loginUser');
   if (user && !user.value) user.value = 'admin';
-  try { $('loginPass').focus(); } catch (e) { /* 焦点拿不到不影响输入 */ }
   applyLoginHints();
 }
 
-// 登录页底部的提示只在「还没改过密码」时指向 panel_password.txt，
-// 改过密码后那个文件已被删除，再提示去看会把人指到空处。
+// 首次使用时切换到设置表单；完成设置后再显示账号密码登录。
+let loginSessionCache = null;
+
 async function applyLoginHints() {
   const foot = $('loginFoot');
-  const pass = $('loginPass');
+  const loginFields = $('loginFields');
+  const setupFields = $('setupFields');
   if (!foot) return;
-  let pending = true;
+  let setupPending = false;
+  let recovery = null;
   try {
     const s = await api('/session');
-    pending = !s || s.initial_password_pending !== false;
-  } catch (e) { /* 拿不到状态就保守显示首次部署提示 */ }
-  if (pending) {
-    foot.textContent = '首次部署的初始密码在文件管理中的 ';
-    const code = document.createElement('code');
-    code.textContent = 'data/panel_password.txt';
-    foot.appendChild(code);
-    foot.appendChild(document.createTextNode('，登录后请改掉。'));
-    if (pass) pass.placeholder = '首次登录看 data/panel_password.txt';
+    loginSessionCache = s;
+    setupPending = !!(s && (s.setup_pending || s.initial_password_pending));
+    recovery = s && s.recovery;
+  } catch (e) { /* 拿不到状态时保守显示登录表单 */ }
+  if (loginFields) loginFields.hidden = setupPending;
+  if (setupFields) setupFields.hidden = !setupPending;
+  if (setupPending) {
+    foot.textContent = '首次使用需要先设置面板密码；设置完成后会自动进入。';
+    try { $('setupPass').focus(); } catch (e) { /* 忽略焦点异常 */ }
   } else {
-    foot.textContent = '密码已在你手上：忘记就点上面的「忘记密码？」按提示重置。';
-    if (pass) pass.placeholder = '请输入密码';
+    foot.textContent = recovery && recovery.enabled
+      ? '已配置邮箱找回；也可点「忘记密码？」查看 NAS 本地重置方式。'
+      : '未配置邮箱找回；忘记密码需按提示在 NAS 本地重置。';
+    try { $('loginPass').focus(); } catch (e) { /* 忽略焦点异常 */ }
   }
+  renderRecoveryLogin(recovery);
+}
+
+function renderRecoveryLogin(recovery) {
+  const box = $('recoveryLogin');
+  if (!box) return;
+  const enabled = !!(recovery && recovery.enabled);
+  box.hidden = !enabled;
+  if (!enabled) return;
+  $('resetEmail').value = recovery.email || '';
+  $('recoveryStep1').hidden = false;
+  $('recoveryStep2').hidden = true;
+  $('resetCode').value = '';
+  $('resetNewPass').value = '';
+  $('resetConfirmPass').value = '';
 }
 
 function hideLogin() {
@@ -104,6 +123,7 @@ function hideLogin() {
 
 async function toggleForgotBox() {
   const box = $('forgotBox');
+  const recoveryBox = $('recoveryLogin');
   if (!box) return;
   if (!box.hidden) { box.hidden = true; return; }
   box.textContent = '正在读取重置方式…';
@@ -125,8 +145,109 @@ async function toggleForgotBox() {
       note.textContent = d.note;
       box.appendChild(note);
     }
+    const enabled = !!(d.recovery && d.recovery.enabled);
+    if (recoveryBox) recoveryBox.hidden = !enabled;
+    if (enabled) {
+      $('resetEmail').value = d.recovery.email || '';
+      $('recoveryStep1').hidden = false;
+      $('recoveryStep2').hidden = true;
+      $('resetCode').value = '';
+      $('resetNewPass').value = '';
+      $('resetConfirmPass').value = '';
+    }
   } catch (e) {
     box.textContent = '读取失败：' + (e.message || '网络异常');
+  }
+}
+
+async function sendRecoveryCode() {
+  const email = ($('resetEmail').value || '').trim();
+  if (!email) { toast('请填写已配置的找回邮箱', true); return; }
+  const btn = $('sendCodeBtn');
+  btn.disabled = true;
+  try {
+    await api('/recovery/start', {method: 'POST', body: JSON.stringify({email})});
+    $('recoveryStep1').hidden = true;
+    $('recoveryStep2').hidden = false;
+    $('resetCode').focus();
+    toast('验证码已发送，请查收邮箱');
+  } catch (e) {
+    toast(e.message || '验证码发送失败', true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function verifyRecoveryReset() {
+  const email = ($('resetEmail').value || '').trim();
+  const code = ($('resetCode').value || '').trim();
+  const password = $('resetNewPass').value || '';
+  const confirm = $('resetConfirmPass').value || '';
+  if (!email || !code) { toast('请填写邮箱和验证码', true); return; }
+  if (password !== confirm) { toast('两次输入的新密码不一致', true); return; }
+  const btn = $('resetSubmitBtn');
+  btn.disabled = true;
+  try {
+    await api('/recovery/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        code,
+        new_password: password,
+        confirm_password: confirm
+      })
+    });
+    toast('密码已重置，请使用新密码登录');
+    $('recoveryLogin').hidden = true;
+    $('loginPass').value = '';
+    $('loginPass').focus();
+    await applyLoginHints();
+  } catch (e) {
+    toast(e.message || '重置失败', true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitSetup(ev) {
+  if (ev) ev.preventDefault();
+  if (loginPending) return;
+  const pass = $('setupPass').value || '';
+  const confirm = $('setupConfirmPass').value || '';
+  const err = $('loginError');
+  const btn = $('setupSubmit');
+  if (!pass || !confirm) {
+    err.textContent = '请填写密码并确认';
+    err.hidden = false;
+    return;
+  }
+  if (pass !== confirm) {
+    err.textContent = '两次输入的密码不一致';
+    err.hidden = false;
+    return;
+  }
+  loginPending = true;
+  if (btn) { btn.disabled = true; btn.textContent = '设置中…'; }
+  try {
+    const r = await fetch('/api/setup', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password: pass, confirm_password: confirm}),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+    err.hidden = true;
+    $('setupPass').value = '';
+    $('setupConfirmPass').value = '';
+    hideLogin();
+    await boot();
+  } catch (e) {
+    err.textContent = e.message || '首次设置失败';
+    err.hidden = false;
+    $('setupPass').select();
+  } finally {
+    loginPending = false;
+    if (btn) { btn.disabled = false; btn.textContent = '设置并进入'; }
   }
 }
 
@@ -151,7 +272,13 @@ async function submitLogin(ev) {
       body: JSON.stringify({username: user, password: pass}),
     });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+    if (!r.ok) {
+      if (r.status === 409 && body.detail && String(body.detail).includes('首次设置')) {
+        await applyLoginHints();
+        throw new Error(body.detail);
+      }
+      throw new Error(body.detail || ('HTTP ' + r.status));
+    }
     err.hidden = true;
     $('loginPass').value = '';
     hideLogin();
@@ -738,8 +865,79 @@ async function openPanelAccount() {
   $('pwOld').value = '';
   $('pwNew').value = '';
   $('pwConfirm').value = '';
+  await loadRecoveryConfig();
 }
 function closePanelAccount() { $('panelAccountModal').classList.remove('show'); }
+
+async function loadRecoveryConfig() {
+  const status = $('recoveryStatus');
+  const form = $('recoveryForm');
+  const toggle = $('recoveryToggle');
+  if (!status) return;
+  try {
+    const d = await api('/recovery');
+    const smtp = d.smtp || {};
+    const enabled = !!d.enabled;
+    status.textContent = enabled
+      ? `已启用：${d.email || ''}，SMTP ${smtp.host || ''}:${smtp.port || ''}`
+      : '未启用；忘记密码时只能在 NAS 本地重置。';
+    $('recoveryEmail').value = d.email || '';
+    $('smtpHost').value = smtp.host || '';
+    $('smtpPort').value = smtp.port || 465;
+    $('smtpUser').value = smtp.username || '';
+    $('smtpSender').value = smtp.sender || '';
+    $('smtpPass').value = '';
+    $('smtpPass').placeholder = smtp.password_set ? '已保存；留空则沿用原授权码' : '请填写 SMTP 授权码';
+    $('smtpSsl').checked = smtp.ssl !== false;
+    $('smtpStarttls').checked = !!smtp.starttls;
+    form.hidden = true;
+    toggle.textContent = enabled ? '修改邮箱配置' : '配置邮箱';
+  } catch (e) {
+    status.textContent = '读取邮箱配置失败：' + (e.message || '网络异常');
+  }
+}
+
+async function saveRecoveryConfig() {
+  const payload = {
+    email: $('recoveryEmail').value.trim(),
+    smtp: {
+      host: $('smtpHost').value.trim(),
+      port: Number($('smtpPort').value),
+      username: $('smtpUser').value.trim(),
+      sender: $('smtpSender').value.trim(),
+      ssl: $('smtpSsl').checked,
+      starttls: $('smtpStarttls').checked
+    }
+  };
+  const password = $('smtpPass').value;
+  if (password) payload.password = password;
+  const btn = $('recoverySave');
+  btn.disabled = true;
+  try {
+    await api('/recovery', {method: 'PUT', body: JSON.stringify(payload)});
+    toast('邮箱找回配置已保存');
+    await loadRecoveryConfig();
+  } catch (e) {
+    toast(e.message || '保存失败', true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function clearRecoveryConfig() {
+  if (!confirm('确定关闭邮箱找回？关闭后忘记密码只能在 NAS 本地重置。')) return;
+  const btn = $('recoveryClear');
+  btn.disabled = true;
+  try {
+    await api('/recovery', {method: 'DELETE'});
+    toast('已关闭邮箱找回');
+    await loadRecoveryConfig();
+  } catch (e) {
+    toast(e.message || '关闭失败', true);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 async function savePanelPassword() {
   const old = $('pwOld').value;
@@ -826,7 +1024,7 @@ async function loginAndSave() {
   const st = $('loginState');
   st.textContent = '正在验证…';
   try {
-    const r = await api('/setup', {method: 'POST', body: JSON.stringify(payload)});
+    const r = await api('/yun139-setup', {method: 'POST', body: JSON.stringify(payload)});
     if (!r.ok) {
       st.textContent = '失败：' + (r.message || '');
       toast('登录失败：' + (r.message || ''), true);
@@ -2074,9 +2272,20 @@ document.addEventListener('click', e => {
   if (t.id === 'manageSyncBtn') { $('syncDefaultsModal').classList.remove('show'); switchTab('sync'); return; }
   if (t.id === 'settingsSave') { saveSettings(); return; }
   if (t.id === 'forgotBtn') { toggleForgotBox(); return; }
+  if (t.id === 'sendCodeBtn') { sendRecoveryCode(); return; }
+  if (t.id === 'resendCodeBtn') { sendRecoveryCode(); return; }
+  if (t.id === 'resetSubmitBtn') { verifyRecoveryReset(); return; }
   if (t.id === 'openAccountBtn') { openPanelAccount(); return; }
   if (t.id === 'openLogsBtn' || t.id === 'logsBtn') { openLogs(); return; }
   if (t.id === 'pwSave') { savePanelPassword(); return; }
+  if (t.id === 'recoveryToggle') {
+    const form = $('recoveryForm');
+    form.hidden = !form.hidden;
+    if (!form.hidden) $('recoveryEmail').focus();
+    return;
+  }
+  if (t.id === 'recoverySave') { saveRecoveryConfig(); return; }
+  if (t.id === 'recoveryClear') { clearRecoveryConfig(); return; }
   if (t.id === 'logoutBtn') { panelLogout(); return; }
   if (t.id === 'refreshLogs') { loadLogs().then(() => toast('日志已刷新')); return; }
   if (t.id === 'clearLogs') { clearLogs(); return; }
@@ -2205,7 +2414,12 @@ function startTimers() {
     });
   }
   const form = $('loginForm');
-  if (form) form.addEventListener('submit', submitLogin);
+  if (form) {
+    form.addEventListener('submit', ev => {
+      if (!$('setupFields') || $('setupFields').hidden) submitLogin(ev);
+      else submitSetup(ev);
+    });
+  }
   let authed = false;
   try {
     // 只查登录状态：未登录时页面直接躺在登录层上，不先请求一堆会 401 的接口

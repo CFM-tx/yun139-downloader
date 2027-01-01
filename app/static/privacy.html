@@ -17,7 +17,7 @@ code { background: rgba(127,127,127,.16); padding: 1px 4px; border-radius: 4px; 
 </head>
 <body>
 <h1>139 下载器 隐私政策</h1>
-<p class="muted">版本 1.2.0 · 更新日期 2026-12-31 · 适用形态：飞牛 fnOS 应用包（本机容器内运行）</p>
+<p class="muted">版本 1.2.5 · 更新日期 2027-01-01 · 适用形态：飞牛 fnOS 应用包（本机容器内运行）</p>
 
 <p>139 下载器是一个在本机容器内运行的工具型应用，用于把用户自己的移动云盘（中国移动「139 云盘」）文件下载到本机磁盘。它不提供账号体系、不做用户画像、不接入广告或统计 SDK。</p>
 
@@ -27,8 +27,8 @@ code { background: rgba(127,127,127,.16); padding: 1px 4px; border-radius: 4px; 
   <li><b>手机号（账号标识）</b>：从授权串或云盘接口返回中解析得到，仅用于在面板上显示当前登录的是哪个账号。</li>
   <li><b>下载任务与同步任务记录</b>：文件名、大小、进度、错误信息、时间，保存在本机 <code>/data</code>，用于任务队列、断点续传与日志展示。</li>
   <li><b>面板账号与密码</b>：账号名（默认 <code>admin</code>）与密码的加盐派生值（PBKDF2-HMAC-SHA256，20 万次迭代），
-  保存在 <code>/data/panel_account.json</code>（权限 600），<b>不保存密码明文</b>。首次启动生成的初始密码明文
-  只写在 <code>/data/panel_password.txt</code>，用户改过密码后该文件自动删除。</li>
+  保存在 <code>/data/panel_account.json</code>（权限 600），<b>不保存密码明文</b>。首次使用时由用户在面板自定义密码，
+  不再生成 <code>panel_password.txt</code>；应急重置产生的一次性密码只显示在启动日志或命令行输出中。</li>
   <li><b>登录会话</b>：仅存在于应用内存（服务重启即清空），浏览器侧只有一个 HttpOnly 的会话 cookie，不含账号或密码信息。</li>
   <li><b>访问日志</b>：记录接口被拒绝、登录失败等安全事件，保存在本机内存与日志文件，用户可随时清空。</li>
 </ul>

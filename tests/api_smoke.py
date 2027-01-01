@@ -142,7 +142,7 @@ with TestClient(app) as c:
     assert cfg["sync_local_dir"] == "同步/测试", cfg["sync_local_dir"]
     print("[OK] 同步默认参数保存，路径清理 ../")
 
-    r = c.post("/api/setup", json={"mode": "authorization", "authorization": "Basic " + h.make_auth(days=1),
+    r = c.post("/api/yun139-setup", json={"mode": "authorization", "authorization": "Basic " + h.make_auth(days=1),
                                    "download_root": str(tmp / "dl")})
     data = r.json()
     assert data.get("ok") is True, data
@@ -157,7 +157,7 @@ with TestClient(app) as c:
     print("[OK] 授权串加密落盘，密钥单独 600")
     print("[OK] 续期回写没有重置配置")
 
-    r = c.post("/api/setup", json={"mode": "authorization", "authorization": ""})
+    r = c.post("/api/yun139-setup", json={"mode": "authorization", "authorization": ""})
     assert r.json().get("ok") is True, r.text
     print("[OK] 凭据留空时沿用已保存授权串")
 
@@ -202,7 +202,7 @@ with TestClient(app) as c:
     assert mv.get("local") == "done", mv
     print("[OK] 浏览列表标出已在本地:", mv["name"], mv.get("local_size"))
 
-    r = c.post("/api/setup", json={"mode": "authorization", "authorization": "Basic not-a-token"})
+    r = c.post("/api/yun139-setup", json={"mode": "authorization", "authorization": "Basic not-a-token"})
     assert r.status_code == 400 and r.json().get("ok") is False, r.text
     print("[OK] 登录失败返回 400，不再 200+ok:false")
 

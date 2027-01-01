@@ -422,6 +422,59 @@
         <label for="pwConfirm">确认新密码</label>
         <input type="password" id="pwConfirm" autocomplete="new-password" placeholder="再输入一次新密码">
       </div>
+
+      <div class="recovery-box" id="recoveryBox">
+        <div class="recovery-head">
+          <div>
+            <b>邮箱找回</b>
+            <div class="hint" id="recoveryStatus">正在读取配置…</div>
+          </div>
+          <button type="button" class="ghost sm" id="recoveryToggle">配置邮箱</button>
+        </div>
+        <div id="recoveryForm" hidden>
+          <div class="field">
+            <label for="recoveryEmail">找回邮箱</label>
+            <input type="email" id="recoveryEmail" autocomplete="email" placeholder="用于接收重置验证码">
+          </div>
+          <div class="recovery-grid">
+            <div class="field">
+              <label for="smtpHost">SMTP 服务器</label>
+              <input type="text" id="smtpHost" placeholder="例如 smtp.qq.com">
+            </div>
+            <div class="field">
+              <label for="smtpPort">端口</label>
+              <input type="number" id="smtpPort" min="1" max="65535" placeholder="465">
+            </div>
+          </div>
+          <div class="recovery-grid">
+            <div class="field">
+              <label for="smtpUser">SMTP 账号</label>
+              <input type="text" id="smtpUser" autocomplete="username" placeholder="邮箱账号">
+            </div>
+            <div class="field">
+              <label for="smtpSender">发件地址</label>
+              <input type="email" id="smtpSender" placeholder="通常与 SMTP 账号相同">
+            </div>
+          </div>
+          <div class="field">
+            <label for="smtpPass">SMTP 授权码 / 密码</label>
+            <input type="password" id="smtpPass" autocomplete="new-password" placeholder="已配置时可留空，沿用原授权码">
+            <div class="hint">授权码会加密保存在账号文件中；不要填写邮箱登录密码。</div>
+          </div>
+          <div class="check-field">
+            <input type="checkbox" id="smtpSsl" checked>
+            <label for="smtpSsl">使用 SSL（465 通常勾选）</label>
+          </div>
+          <div class="check-field">
+            <input type="checkbox" id="smtpStarttls">
+            <label for="smtpStarttls">使用 STARTTLS（587 通常勾选）</label>
+          </div>
+          <div class="recovery-actions">
+            <button type="button" class="ghost" id="recoveryClear">关闭邮箱找回</button>
+            <button type="button" class="primary" id="recoverySave">保存邮箱配置</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="sheet-ft">
       <button type="button" id="logoutBtn" class="ghost">退出登录</button>
@@ -439,18 +492,57 @@
         <div class="login-sub">China Mobile Cloud · 自托管下载面板</div>
       </div>
     </div>
-    <div class="field">
-      <label for="loginUser">账号</label>
-      <input type="text" id="loginUser" autocomplete="username" placeholder="admin" value="admin" required>
+    <div id="loginFields">
+      <div class="field">
+        <label for="loginUser">账号</label>
+        <input type="text" id="loginUser" autocomplete="username" placeholder="admin" value="admin" required>
+      </div>
+      <div class="field">
+        <label for="loginPass">密码</label>
+        <input type="password" id="loginPass" autocomplete="current-password" placeholder="请输入密码" required>
+      </div>
+      <button class="primary login-btn" type="submit" id="loginSubmit">登录</button>
+      <button type="button" class="login-help" id="forgotBtn">忘记密码？</button>
     </div>
-    <div class="field">
-      <label for="loginPass">密码</label>
-      <input type="password" id="loginPass" autocomplete="current-password" placeholder="首次登录看 data/panel_password.txt" required>
+    <div id="setupFields" hidden>
+      <p class="setup-tip">首次使用，请为面板设置一个至少 8 位的密码。设置成功后会自动登录。</p>
+      <div class="field">
+        <label for="setupPass">设置密码</label>
+        <input type="password" id="setupPass" autocomplete="new-password" placeholder="至少 8 位，建议混合字母、数字和符号" required>
+      </div>
+      <div class="field">
+        <label for="setupConfirmPass">确认密码</label>
+        <input type="password" id="setupConfirmPass" autocomplete="new-password" placeholder="再输入一次密码" required>
+      </div>
+      <button class="primary login-btn" type="submit" id="setupSubmit">设置并进入</button>
     </div>
     <div class="login-error" id="loginError" hidden></div>
-    <button class="primary login-btn" type="submit" id="loginSubmit">登录</button>
-    <button type="button" class="login-help" id="forgotBtn">忘记密码？</button>
     <div class="login-helpbox" id="forgotBox" hidden></div>
+    <div class="recovery-login" id="recoveryLogin" hidden>
+      <div class="recovery-step" id="recoveryStep1">
+        <div class="field">
+          <label for="resetEmail">找回邮箱</label>
+          <input type="email" id="resetEmail" autocomplete="email" placeholder="输入已配置的找回邮箱">
+        </div>
+        <button class="primary login-btn" type="button" id="sendCodeBtn">发送验证码</button>
+      </div>
+      <div class="recovery-step" id="recoveryStep2" hidden>
+        <div class="field">
+          <label for="resetCode">邮箱验证码</label>
+          <input type="text" id="resetCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+        <div class="field">
+          <label for="resetNewPass">新密码</label>
+          <input type="password" id="resetNewPass" autocomplete="new-password" placeholder="至少 8 位">
+        </div>
+        <div class="field">
+          <label for="resetConfirmPass">确认新密码</label>
+          <input type="password" id="resetConfirmPass" autocomplete="new-password" placeholder="再输入一次新密码">
+        </div>
+        <button class="primary login-btn" type="button" id="resetSubmitBtn">验证并重置密码</button>
+        <button type="button" class="login-help" id="resendCodeBtn">重新发送验证码</button>
+      </div>
+    </div>
     <div class="login-foot" id="loginFoot"></div>
   </form>
 </div>

@@ -94,7 +94,7 @@ with TestClient(app) as c:
     r = c.post("/api/login", json={"username": "admin",
                                    "password": os.environ["PANEL_PASSWORD"]})
     assert r.status_code == 200, r.text
-    r = c.post("/api/setup", json={"mode": "authorization",
+    r = c.post("/api/yun139-setup", json={"mode": "authorization",
                                    "authorization": "Basic " + h.make_auth(days=1),
                                    "download_root": str(tmp / "dl")})
     assert r.status_code == 200, r.text
