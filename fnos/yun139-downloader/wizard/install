@@ -3,24 +3,8 @@
     "stepTitle": "下载位置",
     "items": [
       {
-        "type": "text",
-        "field": "wizard_download_dir",
-        "label": "主下载目录",
-        "initValue": "/var/apps/yun139-downloader/share/downloads",
-        "rules": [
-          {
-            "required": true,
-            "message": "请填写主下载目录"
-          },
-          {
-            "pattern": "^/[^\\s]+$",
-            "message": "请填绝对路径，以 / 开头，不要带空格"
-          }
-        ]
-      },
-      {
         "type": "tips",
-        "helpText": "默认值直接用应用共享目录，安装时系统会自动建好并授好访问权限，不用改，点「确定」即可。要改就填自己的数据卷目录，例如 /vol2/1000/Downloads/139，该目录必须对应用用户可写，否则下载会失败。"
+        "helpText": "文件默认下载到本应用的共享目录，安装时由系统自动创建并授好访问权限，无需填写任何路径，直接点「确定」即可。安装完成后可在「应用中心 → 139 下载器 → 设置 → 下载目录」改为自己的数据卷目录，例如 /vol2/1000/Downloads/139。"
       }
     ]
   }

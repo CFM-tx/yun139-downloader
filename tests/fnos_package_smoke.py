@@ -47,16 +47,30 @@ assert resource["api-scope"] == ["trim.system.getPlatformConfig"]
 assert manifest.get("disable_authorization_path", "").lower() == "true", "下载目录走向导，不再显示授权目录入口"
 print("[OK] resource：docker-project 由平台托管、双共享目录、api-scope 与实现一致")
 
-for wiz in ("install", "config"):
-    steps = json.loads((PKG / "wizard" / wiz).read_text())
-    fields = [i["field"] for st in steps for i in st["items"] if "field" in i]
-    # 安装页只留一个必填项，用户不用做任何选择，直接点确定
-    assert fields == ["wizard_download_dir"], (wiz, fields)
-    init = {i["field"]: i.get("initValue") for st in steps for i in st["items"] if "field" in i}
-    assert init["wizard_download_dir"] == "/var/apps/yun139-downloader/share/downloads", init
-    tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
-    assert any("不用改" in t for t in tips), tips
-print("[OK] wizard：只有主下载目录一项，默认值可直接提交")
+# 安装向导：不收集任何值（官方：只询问安装/运行必需的信息，默认能自动处理就不要问），
+# 长路径不再出现在安装页，直接点「确定」。
+steps = json.loads((PKG / "wizard" / "install").read_text())
+fields = [i["field"] for st in steps for i in st["items"] if "field" in i]
+assert fields == [], fields
+tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
+assert any("无需填写任何路径" in t for t in tips), tips
+
+# 应用设置：仍然可改，但默认留空（留空 = 应用共享目录），不再顶着一串长路径
+steps = json.loads((PKG / "wizard" / "config").read_text())
+items = [i for st in steps for i in st["items"]]
+fields = [i["field"] for i in items if "field" in i]
+assert fields == ["wizard_download_dir"], fields
+text_item = [i for i in items if i.get("field") == "wizard_download_dir"][0]
+assert text_item.get("initValue") == "", text_item
+assert not any(r.get("required") for r in text_item["rules"]), text_item["rules"]
+allow_empty = [r["pattern"] for r in text_item["rules"] if r.get("pattern")][0]
+for ok in ("", "/vol2/1000/Downloads/139"):
+    assert re.match(allow_empty, ok), (allow_empty, ok)
+for bad in ("relative/dir", "/var/apps/x y"):
+    assert not re.match(allow_empty, bad), (allow_empty, bad)
+tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
+assert any("留空" in t for t in tips), tips
+print("[OK] wizard：安装页不问路径，设置页留空即默认，长路径不再出现")
 
 urls = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]
 assert set(urls) == {"yun139-downloader.main", "yun139-downloader.port"}, urls
