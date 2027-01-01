@@ -1,7 +1,5 @@
 {
   "defaults": {
     "run-as": "package"
-  },
-  "username": "docker-yun139-downloader",
-  "groupname": "docker-yun139-downloader"
+  }
 }

@@ -35,6 +35,8 @@ jobs:
         run: python tests/fnos_package_smoke.py
       - name: fnOS gateway
         run: python tests/gateway_smoke.py
+      - name: fnOS open API
+        run: python tests/fnos_api_smoke.py
       - name: Security baseline
         run: python tests/security_smoke.py
       - name: Repo layout

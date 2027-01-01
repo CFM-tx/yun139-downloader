@@ -12,13 +12,13 @@
 |---|---|
 | `manifest` | 包名、版本、显示名、服务端口、入口 ID |
 | `ICON.PNG` / `ICON_256.PNG` | 64 / 256 包图标（生成，不入库） |
-| `config/privilege` | 专用应用用户 `docker-yun139-downloader`，`run-as: package` |
-| `config/resource` | Docker 项目、`downloads` + `downloads2` 数据共享、平台配置 API Scope |
+| `config/privilege` | `run-as: package`；用户名/用户组不写死，由平台按 `manifest.appname` 生成 |
+| `config/resource` | Docker 项目、`yun139-downloader/downloads` + `downloads2` 共享目录（顶级目录用应用名）、平台配置 API Scope |
 | `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录」，字段名即注入的环境变量 |
-| `cmd/install_init` … `cmd/config_callback` | 官方规定的 9 个生命周期脚本（含 `cmd/main`）；`cmd/prepare_share.sh` 是其中被 source 的公共函数 |
+| `cmd/install_init` … `cmd/config_callback` | 官方规定的 9 个生命周期脚本（含 `cmd/main`），目录里不多放文件；共享目录软链逻辑就在 `cmd/install_callback` 里 |
 | `cmd/main` | 只回 `start`/`stop`/`status`，启停由平台按 docker-project 托管，`status` 探 `/api/version` |
 | `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket、统一网关 Socket 目录 |
-| `app/ui/config` | 两个入口：桌面 iframe 入口（端口 8500）+ 统一网关入口（`/app/yun139-downloader`，默认隐藏） |
+| `app/ui/config` | 桌面主入口走统一网关（`/app/yun139-downloader`），端口 8500 入口保留但 `noDisplay` 隐藏 |
 | `app/ui/images/icon_64.png`、`icon_256.png` | 入口图标（生成，不入库） |
 
 仓库侧与之配套的构建工具：
@@ -34,7 +34,7 @@
 | 数据 | 路径 |
 |---|---|
 | 配置、任务、日志、密钥 | `/var/apps/yun139-downloader/var/data`（`${TRIM_PKGVAR}/data`） |
-| 下载成品 | `/var/apps/yun139-downloader/share/downloads`（文件管理器可见） |
+| 下载成品 | 共享空间 `yun139-downloader/downloads`，应用侧挂载点 `/var/apps/yun139-downloader/share/downloads`（文件管理器可见） |
 | 第二个下载落点 | `/var/apps/yun139-downloader/share/downloads2`，安装向导或应用设置里的「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
 
@@ -58,9 +58,11 @@ v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/moun
 
 要点：
 
-- 网关入口默认 `noDisplay: true`，桌面仍用端口入口；确认网关可用后把 `noDisplay` 去掉即可切过去。
+- 桌面主入口（`yun139-downloader.main`）就是网关入口；端口入口 `yun139-downloader.port` 保留为兜底并 `noDisplay`，
+  网关万一在目标机型上不生效，把两个入口的 `noDisplay` 反过来、`desktop_applaunchname` 改指 `.port` 即可切回。
 - Socket 目录不可写（`target` 属主不是包用户时）只告警跳过，端口入口照常工作，不会把应用卡死。
 - 前缀剥离发生在鉴权之前，剥完仍然走原来的会话校验，`/app/yun139-downloader/api/*` 未登录一样 401。
+- 网关入口与 NAS 同源，`PANEL_FRAME_ANCESTORS` 默认只放 `'self'`；改用端口入口内嵌到 NAS 页面时再补来源。
 - `tests/gateway_smoke.py` 覆盖这些点：307 补斜杠、相对路径、静态资源、未登录 401、Socket 全链路、权限 666。
 
 ## 开放 API
@@ -106,7 +108,7 @@ ghcr.io/cfm-tx/yun139-downloader:latest
 
 ## 权限与目录属主（v1.0.1 起）
 
-飞牛按 `config/privilege` 的 `username` 创建包用户，uid/gid 因机器而异（实测 `960:955`），
+飞牛按 `manifest.appname` 生成包用户（`config/privilege` 不写 username，交给平台命名），uid/gid 因机器而异（实测 `960:955`），
 所以 **compose 里不要写死 `PUID`/`PGID`**：留空时容器入口会读 `/data` 的属主并自动降权到该身份。
 这里用 `run-as: package`（官方建议的最小权限形态），生命周期脚本以包用户身份运行，
 所以回调里不做 `chown`、也不调未公开的 `trimacl`：共享目录的 ACL 由平台创建时授好。

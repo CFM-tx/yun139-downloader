@@ -1,7 +1,7 @@
 services:
   yun139-downloader:
     # 版本号要和 manifest 的 version 一致；升级时两处一起改
-    image: ghcr.io/cfm-tx/yun139-downloader:1.2.6
+    image: ghcr.io/cfm-tx/yun139-downloader:1.2.7
     container_name: yun139-downloader
     restart: unless-stopped
     ports:
@@ -17,7 +17,9 @@ services:
       # 统一网关：入口把请求转发到 ${TRIM_APPDEST}/app.sock，容器内把它转给 uvicorn 端口。
       # 目录不可写时启动只告警，端口入口照旧可用。
       GATEWAY_SOCK: /app/target/app.sock
-      PANEL_FRAME_ANCESTORS: "'self' http://192.168.1.200:* https://nas.fnos88.xyz https://*.fnos88.xyz"
+      # 网关入口与 NAS 同源，默认只允许 'self' 套框；用端口入口内嵌到 NAS 页面时，
+      # 在应用设置里把它需要的来源补进来，例如 "'self' http://192.168.1.200:*"
+      PANEL_FRAME_ANCESTORS: "'self'"
       # 不写死 PUID/PGID：飞牛的包用户 uid/gid 因机器而异（实测 960:955），
       # 写死 1000/1001 会让 /data（700，属主 960）不可写 → 启动自检 fatal、无限重启。
       # 留空时入口按 /data 的属主自动降权；需要固定身份时在向导或 .env 里给值。

@@ -3,6 +3,13 @@
 ### 安装完成后执行。以包用户运行（config/privilege 是 run-as=package），
 ### 所以这里不做属主/ACL 改动，也不启动容器——启停由平台按 docker-project 托管。
 ### 只做一件事：把 data-share 共享目录在应用目录下准备成稳定软链，供 compose 挂载。
+###
+### 为什么需要这一步：共享目录的实际位置由平台按存储空间决定（/volN/@appshare/... 形态），
+### 平台同时会在 <应用目录>/share/ 下建软链，但不同版本落点可能是 share 或 shares。
+### 回调在容器启动前补齐软链，挂载就不会因为路径不存在被 docker 建成 root 属主空目录。
+### 全部操作以包用户身份完成，不做任何属主/ACL 改动——共享目录的 ACL 由平台在创建时授好。
+###
+### cmd/ 只放官方规定的 9 个生命周期脚本，公共函数直接写在本文件里，不额外加文件。
 
 set -u
 
@@ -18,7 +25,11 @@ if [ -z "$APP_ROOT" ]; then
     APP_ROOT="${TRIM_PKGVAR:-}"
     APP_ROOT="${APP_ROOT%/var}"
 fi
-SHARE_ROOT="$APP_ROOT/share"   # 与 compose 的默认挂载路径一致
+
+say() {
+    echo "[yun139] $*" >>"$LOG" 2>/dev/null
+    echo "[yun139] $*"
+}
 
 if [ -z "$APP_ROOT" ]; then
     # 拿不到安装目录就什么都不做：宁可不建软链，也不去猜一个路径
@@ -26,21 +37,90 @@ if [ -z "$APP_ROOT" ]; then
     exit 0
 fi
 
-say() {
-    echo "[yun139] $*" >>"$LOG" 2>/dev/null
-    echo "[yun139] $*"
+SHARE_ROOT="$APP_ROOT/share"   # 与 compose 的默认挂载路径一致
+
+share_basename() {
+    printf '%s' "${1%/}" | sed 's#.*/##'
 }
 
-CMD_DIR="${0%/*}"
-[ "$CMD_DIR" = "$0" ] && CMD_DIR="."
-if [ -f "$CMD_DIR/prepare_share.sh" ]; then
-    # shellcheck source=/dev/null
-    . "$CMD_DIR/prepare_share.sh"
-    ensure_share_path downloads
-    ensure_share_path downloads2
-else
-    say "缺少 prepare_share.sh，跳过共享目录准备"
-fi
+# 找一个 basename 与 name 相同的真实共享目录
+find_share_target() {
+    _name="$1"
+    # 1) 平台告知的共享路径（TRIM_DATA_SHARE_PATHS，: 分隔）
+    if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+        _old_ifs="$IFS"
+        IFS=':'
+        for _p in $TRIM_DATA_SHARE_PATHS; do
+            [ -n "$_p" ] || continue
+            if [ "$(share_basename "$_p")" = "$_name" ] && [ -d "$_p" ]; then
+                IFS="$_old_ifs"
+                printf '%s' "$_p"
+                return 0
+            fi
+        done
+        IFS="$_old_ifs"
+    fi
+    # 2) 已知布局兜底：data-share 名是「应用名/子目录」，软链可能落平层或带应用名一层
+    for _cand in "$APP_ROOT/share/$_name" "$APP_ROOT/shares/$_name" \
+                 "$APP_ROOT/share/$APP_NAME/$_name" "$APP_ROOT/shares/$APP_NAME/$_name"; do
+        if [ -d "$_cand" ] && [ ! -L "$_cand" ]; then
+            printf '%s' "$_cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ensure_share_path() {
+    _name="$1"
+    _link="$SHARE_ROOT/$_name"
+    mkdir -p "$SHARE_ROOT" 2>/dev/null || true
+    _target="$(find_share_target "$_name" 2>/dev/null)" || _target=""
+
+    # 已经是软链：目标不对就换成平台当前给的目录（换存储卷后会变）
+    if [ -L "$_link" ]; then
+        if [ -n "$_target" ] && [ "$(readlink "$_link")" != "$_target" ]; then
+            if rm -f "$_link" 2>/dev/null && ln -s "$_target" "$_link" 2>/dev/null; then
+                say "共享目录软链已更新：$_link -> $_target"
+            else
+                say "警告：软链指向旧目录且无法更新：$_link"
+            fi
+        fi
+        return 0
+    fi
+
+    # 真实目录：如果它只是 docker 自动建的空目录，容器里的包用户写不进去
+    # （面板表现为「只读」）。能找到平台共享目录时，空目录就换成软链。
+    if [ -d "$_link" ]; then
+        if [ -n "$_target" ] && [ -z "$(ls -A "$_link" 2>/dev/null)" ]; then
+            if rmdir "$_link" 2>/dev/null && ln -s "$_target" "$_link" 2>/dev/null; then
+                say "空目录已改为共享目录软链：$_link -> $_target"
+                return 0
+            fi
+            say "提示：$_link 是空目录但由其它用户创建，无法替换为共享目录；"\
+"若面板显示只读，请在应用设置里改「下载位置」或在文件管理里给该目录授权"
+        fi
+        return 0
+    fi
+
+    if [ -n "$_target" ]; then
+        if ln -s "$_target" "$_link" 2>/dev/null; then
+            say "共享目录已链接：$_link -> $_target"
+            return 0
+        fi
+        say "警告：无法创建软链 $_link -> $_target"
+    fi
+    # 找不到平台共享目录时自建一个可写目录，保证容器挂载点可用
+    if mkdir -p "$_link" 2>/dev/null; then
+        say "提示：未找到平台共享目录 $_name，已自建 $_link（用户可在文件管理里改为共享）"
+        return 0
+    fi
+    say "警告：共享目录不可用：$_link"
+    return 1
+}
+
+ensure_share_path downloads
+ensure_share_path downloads2
 
 # 向导里若填了应用目录之外的路径，只做存在性提示：包用户没有权限替用户建目录
 for _dir in "${wizard_download_dir:-}" "${wizard_download_dir2:-}"; do

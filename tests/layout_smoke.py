@@ -78,10 +78,10 @@ lifecycle = {
 }
 cmd_entries = {p.name for p in (PKG / "cmd").iterdir()}
 assert lifecycle <= cmd_entries, f"缺少生命周期脚本：{sorted(lifecycle - cmd_entries)}"
-assert cmd_entries - lifecycle == {"prepare_share.sh"}, f"cmd/ 只允许多一个公共函数：{sorted(cmd_entries - lifecycle)}"
+assert cmd_entries == lifecycle, f"cmd/ 必须恰好是官方 9 个生命周期脚本：多出 {sorted(cmd_entries - lifecycle)}，缺少 {sorted(lifecycle - cmd_entries)}"
 for name in sorted(lifecycle):
     assert os.access(PKG / "cmd" / name, os.X_OK), f"cmd/{name} 不可执行"
-print("[OK] cmd/ = 官方 9 个生命周期脚本 + 1 个被 source 的公共函数，且都可执行")
+print("[OK] cmd/ = 官方 9 个生命周期脚本，全部可执行，没有多余文件")
 
 assert {p.name for p in (PKG / "config").iterdir()} == {"privilege", "resource"}
 assert {p.name for p in (PKG / "wizard").iterdir()} <= {"install", "upgrade", "uninstall", "config"}

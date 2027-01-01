@@ -4,19 +4,19 @@
       "title": "139 下载器",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
-      "protocol": "http",
-      "port": "8500",
-      "url": "/",
-      "allUsers": true
-    },
-    "yun139-downloader.gateway": {
-      "title": "139 下载器（网关）",
-      "icon": "images/icon_{0}.png",
-      "type": "iframe",
       "protocol": "",
       "gatewayPrefix": "/app/yun139-downloader",
       "gatewaySocket": "app.sock",
       "url": "/app/yun139-downloader/",
+      "allUsers": true
+    },
+    "yun139-downloader.port": {
+      "title": "139 下载器（端口）",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "8500",
+      "url": "/",
       "allUsers": true,
       "noDisplay": true
     }

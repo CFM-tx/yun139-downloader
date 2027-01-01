@@ -1,4 +1,4 @@
-"""共享目录准备脚本的冒烟测试（不依赖飞牛）：软链指向平台共享目录，缺失时自建。"""
+"""安装回调的共享目录冒烟（不依赖飞牛）：软链指向平台共享目录，缺失时自建。"""
 
 import os
 import subprocess
@@ -26,15 +26,9 @@ def run(tmp: Path, share_env: str) -> subprocess.CompletedProcess:
         "TRIM_DATA_SHARE_PATHS": share_env,
         "TRIM_TEMP_LOGFILE": str(tmp / "log"),
     })
-    script = f"""
-    APP_ROOT="{root}"
-    SHARE_ROOT="{root}/share"
-    say() {{ echo "[t] $*" >>"$TRIM_TEMP_LOGFILE"; }}
-    . "{CMD}/prepare_share.sh"
-    ensure_share_path downloads
-    ensure_share_path downloads2
-    """
-    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    # cmd/ 只有官方 9 个生命周期脚本，共享目录逻辑已并入 install_callback
+    return subprocess.run(["bash", str(CMD / "install_callback")], env=env,
+                          capture_output=True, text=True)
 
 
 tmp = Path(tempfile.mkdtemp())
@@ -43,7 +37,7 @@ platform_dir = tmp / "vol1" / "@appshare"
 (platform_dir / "downloads2").mkdir(parents=True)
 
 res = run(tmp, f"{platform_dir}/downloads:{platform_dir}/downloads2")
-check("脚本执行成功", res.returncode == 0, res.stderr)
+check("安装回调执行成功", res.returncode == 0, res.stderr)
 link = tmp / "apps" / "yun139-downloader" / "share" / "downloads"
 check("downloads 软链指向平台共享目录", link.is_symlink() and link.resolve() == (platform_dir / "downloads").resolve(), str(link))
 link2 = tmp / "apps" / "yun139-downloader" / "share" / "downloads2"
@@ -89,6 +83,22 @@ stale.mkdir(parents=True)
 res6 = run(tmp5, f"{platform_dir}/downloads:{platform_dir}/downloads2")
 link5 = share5 / "downloads"
 check("旧目标软链被更新", link5.is_symlink() and link5.resolve() == (platform_dir / "downloads").resolve(), str(link5))
+
+# data-share 名是「应用名/子目录」，平台也可能把真实目录放在 <应用目录>/share/<应用名>/ 下
+tmp6 = Path(tempfile.mkdtemp())
+nested = tmp6 / "apps" / "yun139-downloader" / "share" / "yun139-downloader" / "downloads"
+nested.mkdir(parents=True)
+(tmp6 / "apps" / "yun139-downloader" / "share" / "yun139-downloader" / "downloads2").mkdir()
+res7 = subprocess.run(["bash", str(CMD / "install_callback")],
+                      env={**os.environ,
+                           "TRIM_APPDEST": str(tmp6 / "apps" / "yun139-downloader" / "target"),
+                           "TRIM_APPNAME": "yun139-downloader",
+                           "TRIM_TEMP_LOGFILE": str(tmp6 / "log")},
+                      capture_output=True, text=True)
+link6 = tmp6 / "apps" / "yun139-downloader" / "share" / "downloads"
+check("带应用名一层的共享目录也能定位",
+      res7.returncode == 0 and link6.is_symlink() and link6.resolve() == nested.resolve(),
+      str(link6) + " / " + res7.stderr)
 
 print("\n共享目录准备校验通过" if not FAILED else f"\n失败项：{FAILED}")
 sys.exit(1 if FAILED else 0)

@@ -1,5 +1,21 @@
 # 变更记录
 
+## v1.2.7 — 2027-01-01
+
+按「尚无存量安装」的前提把规范对齐收口成最优形态，不再为兼容旧布局保留折中。
+
+- **桌面入口改走统一网关**：`yun139-downloader.main` 现在就是网关入口（`gatewayPrefix=/app/yun139-downloader`、
+  `gatewaySocket=app.sock`），`desktop_applaunchname` 指向它；端口 8500 入口保留为 `yun139-downloader.port` 并 `noDisplay` 隐藏，兜底用。
+- **共享目录名改为「应用名/子目录」**：`yun139-downloader/downloads`、`yun139-downloader/downloads2`，
+  文件管理器里收拢成应用自己的一个目录，减少和其他应用撞名；应用侧软链路径仍是 `share/downloads`，挂载与向导默认值不变。
+- **运行用户交给平台生成**：`config/privilege` 只留 `run-as: package`，不再写死 `docker-yun139-downloader`。
+- **`cmd/` 只放官方 9 个脚本**：把原 `cmd/prepare_share.sh` 的公共函数并入 `cmd/install_callback`，
+  目录不再有额外文件；安装回调补了「share/<应用名>/<子目录>」这一层布局的定位兜底。
+- **套框来源收紧**：`PANEL_FRAME_ANCESTORS` 默认只放 `'self'`（网关入口与 NAS 同源），
+  发行包里不再写死某台 NAS 的局域网 IP。
+- **测试**：`prepare_share_smoke` 改为验证安装回调端到端并新增「带应用名一层」用例；
+  `layout_smoke` 断言 `cmd/` 恰好是 9 个脚本；`fnos_package_smoke` 断言权限不写死用户名、共享目录名、网关为主入口。
+
 ## v1.2.6 — 2027-01-01
 
 按飞牛开发者平台官方文档做了一轮全量规范对齐（26 个文档页逐项核对），并附上对应测试。

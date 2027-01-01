@@ -24,7 +24,9 @@ print("[OK] manifest：", manifest["display_name"], manifest["version"])
 privilege = json.loads((PKG / "config" / "privilege").read_text())
 # 官方 FAQ：run-as=root 的应用不能上架；容器身份不由 privilege 决定，所以这里是 package
 assert privilege["defaults"]["run-as"] == "package", privilege
-assert privilege["username"] == "docker-yun139-downloader"
+# 官方：username/groupname 省略时按 manifest.appname 生成，不要自己另起名字
+assert "username" not in privilege and "groupname" not in privilege, privilege
+assert "join-groups" not in privilege["defaults"], "没有 GPU/设备组需求就不要声明"
 for cb in ("install_callback", "upgrade_callback", "config_callback"):
     assert (PKG / "cmd" / cb).exists(), cb
     body = "\n".join(
@@ -39,7 +41,8 @@ print("[OK] privilege：package 运行，回调无 trimacl/chown/自管容器")
 
 resource = json.loads((PKG / "config" / "resource").read_text())
 assert resource["docker-project"]["projects"] == [{"name": "yun139-downloader", "path": "docker"}], resource
-assert [s["name"] for s in resource["data-share"]["shares"]] == ["downloads", "downloads2"]
+assert [s["name"] for s in resource["data-share"]["shares"]] == \
+    ["yun139-downloader/downloads", "yun139-downloader/downloads2"], resource["data-share"]
 assert resource["api-scope"] == ["trim.system.getPlatformConfig"]
 assert manifest.get("disable_authorization_path", "").lower() == "true", "下载目录走向导，不再显示授权目录入口"
 print("[OK] resource：docker-project 由平台托管、双共享目录、api-scope 与实现一致")
@@ -55,9 +58,19 @@ for wiz in ("install", "config"):
     assert any("不用改" in t for t in tips), tips
 print("[OK] wizard：只有主下载目录一项，默认值可直接提交")
 
-ui = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]["yun139-downloader.main"]
-assert ui["port"] == manifest["service_port"] and ui["type"] == "iframe"
-print("[OK] 桌面入口：", ui["title"], "port", ui["port"])
+urls = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]
+assert set(urls) == {"yun139-downloader.main", "yun139-downloader.port"}, urls
+main_ui, port_ui = urls["yun139-downloader.main"], urls["yun139-downloader.port"]
+# 官方建议优先接入统一网关：桌面默认走网关入口
+assert manifest["desktop_applaunchname"] == "yun139-downloader.main"
+assert main_ui["gatewayPrefix"] == "/app/" + manifest["appname"], main_ui
+assert main_ui["gatewaySocket"] == "app.sock", main_ui
+assert "port" not in main_ui and main_ui["protocol"] == "", "网关入口的 port/protocol 不参与路由"
+# 端口入口保留为兜底，但不在桌面重复出现
+assert port_ui["port"] == manifest["service_port"] and port_ui["type"] == "iframe"
+assert port_ui.get("noDisplay") is True, port_ui
+assert all(u.get("icon") == "images/icon_{0}.png" for u in urls.values())
+print("[OK] 入口：桌面默认走统一网关，端口入口作为隐藏兜底")
 
 compose = (PKG / "app" / "docker" / "docker-compose.yaml").read_text()
 assert f"yun139-downloader:{version}" in compose
@@ -78,7 +91,8 @@ assert ("docker compose" not in main_code and "docker-compose" not in main_code)
 assert "api/version" in main or "/dev/tcp" in main, "status 用端口/健康端点探测"
 assert "exit 3" in main
 assert (PKG / "cmd" / "main").stat().st_mode & 0o111
-assert (PKG / "cmd" / "prepare_share.sh").exists()
+assert not (PKG / "cmd" / "prepare_share.sh").exists(), "cmd/ 不放额外脚本，共享目录逻辑已并入 install_callback"
+assert "ensure_share_path downloads" in (PKG / "cmd" / "install_callback").read_text()
 print("[OK] cmd/main：只做 status，启停交平台")
 
 for name, size in (("ICON.PNG", 64), ("ICON_256.PNG", 256)):
@@ -113,13 +127,11 @@ for pkg_icon, ui_icon in (("ICON.PNG", "icon_64.png"), ("ICON_256.PNG", "icon_25
 print("[OK] 包图标与入口图标字节一致")
 
 # 统一网关入口：prefix 必须是 /app/{appname}，socket 只写文件名
-gw = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]["yun139-downloader.gateway"]
-assert gw["gatewayPrefix"] == "/app/" + manifest["appname"], gw
+gw = main_ui
 assert gw["gatewaySocket"] == "app.sock" and "/" not in gw["gatewaySocket"], gw
 assert gw["url"] == gw["gatewayPrefix"] + "/", gw
 assert gw["type"] == "iframe" and gw["allUsers"] is True, gw
-assert gw["icon"] == "images/icon_{0}.png", gw
-assert gw.get("noDisplay") is True, "网关入口默认不在桌面多摆一个图标"
+assert "noDisplay" not in gw, "网关入口是桌面主入口，不能被隐藏"
 assert "${TRIM_APPDEST}:/app/target:rw" in compose, "网关 Socket 要落在安装目录里，必须挂进容器"
 assert "GATEWAY_SOCK: /app/target/app.sock" in compose, "容器内 Socket 路径要与挂载对应"
 print("[OK] 统一网关入口：prefix/socket/挂载/环境变量对齐")
