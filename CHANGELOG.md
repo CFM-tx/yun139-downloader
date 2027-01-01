@@ -1,22 +1,47 @@
 # 变更记录
 
-## v1.2.7 — 2027-01-01
-
-按「尚无存量安装」的前提把规范对齐收口成最优形态，不再为兼容旧布局保留折中。
-
-- **桌面入口改走统一网关**：`yun139-downloader.main` 现在就是网关入口（`gatewayPrefix=/app/yun139-downloader`、
-  `gatewaySocket=app.sock`），`desktop_applaunchname` 指向它；端口 8500 入口保留为 `yun139-downloader.port` 并 `noDisplay` 隐藏，兜底用。
-- **共享目录名改为「应用名/子目录」**：`yun139-downloader/downloads`、`yun139-downloader/downloads2`，
-  文件管理器里收拢成应用自己的一个目录，减少和其他应用撞名；应用侧软链路径仍是 `share/downloads`，挂载与向导默认值不变。
-- **运行用户交给平台生成**：`config/privilege` 只留 `run-as: package`，不再写死 `docker-yun139-downloader`。
-- **`cmd/` 只放官方 9 个脚本**：把原 `cmd/prepare_share.sh` 的公共函数并入 `cmd/install_callback`，
-  目录不再有额外文件；安装回调补了「share/<应用名>/<子目录>」这一层布局的定位兜底。
-- **套框来源收紧**：`PANEL_FRAME_ANCESTORS` 默认只放 `'self'`（网关入口与 NAS 同源），
-  发行包里不再写死某台 NAS 的局域网 IP。
-- **测试**：`prepare_share_smoke` 改为验证安装回调端到端并新增「带应用名一层」用例；
-  `layout_smoke` 断言 `cmd/` 恰好是 9 个脚本；`fnos_package_smoke` 断言权限不写死用户名、共享目录名、网关为主入口。
-
 ## v1.2.6 — 2027-01-01
+
+按飞牛开发者平台官方文档做了一轮全量规范对齐（26 个文档页逐项核对），并在「尚无存量安装」的前提下直接取最优形态，
+不为兼容旧布局保留折中；每项都配了对应测试。
+
+### 接入方式
+
+- **桌面入口走统一网关（官方推荐接入方式）**：`yun139-downloader.main` 就是网关入口
+  （`gatewayPrefix=/app/yun139-downloader`、`gatewaySocket=app.sock`），`desktop_applaunchname` 指向它；
+  端口 8500 入口保留为 `yun139-downloader.port` 并 `noDisplay` 隐藏，作为兜底。
+- 应用侧新增 `GatewayPrefix` 中间件直接服务 `/app/yun139-downloader/` 前缀；容器入口在 `${TRIM_APPDEST}/app.sock`
+  上监听并转发给内部端口，一个进程、一份内存状态，不会出现两套会话或两个任务队列。
+- 未登录访问 `/app/yun139-downloader/api/*` 仍是 401：前缀剥离在最外层，剥完照样走原鉴权。
+
+### 页面
+
+- 面板静态资源、接口请求、页脚链接全部改成相对路径，放在网关子路径下也能正常加载；
+  同时去掉写死的 `?v=` 缓存参数，改为依赖 ETag。
+- 套框来源收紧：`PANEL_FRAME_ANCESTORS` 默认只放 `'self'`（网关入口与 NAS 同源），发行包里不再写死某台 NAS 的局域网 IP。
+
+### 包与脚本
+
+- **图标**：按官方模板改成圆角矩形主体（256 半径≈56、64 半径≈14），四角留白、RGBA、单张 <1024KB，
+  包图标与入口图标字节一致。
+- **共享目录名改为「应用名/子目录」**：`yun139-downloader/downloads`、`yun139-downloader/downloads2`，
+  文件管理器里收拢成应用自己的一个目录；应用侧软链路径仍是 `share/downloads`，挂载与向导默认值不变。
+- **运行用户交给平台生成**：`config/privilege` 只留 `run-as: package`，不再写死用户名/用户组。
+- **`cmd/` 只放官方 9 个脚本**：原 `cmd/prepare_share.sh` 的公共函数并入 `cmd/install_callback`，
+  并补上「`share/<应用名>/<子目录>`」这一层布局的定位兜底；脚本全部用 `TRIM_*` 变量定位目录，不写死 `/var/apps`。
+- **开放 API**：`reqId` 改为每次调用唯一（`{appname}-{序号}`），符合平台对请求串联的要求。
+
+### 测试
+
+- 新增 `tests/gateway_smoke.py`：前缀剥离（含 307 补斜杠、查询串保留）、网关下静态资源与 API、未登录 401、
+  端口入口不受影响，并真起 uvicorn + Unix Socket 转发跑通全链路（Socket 权限 666、残留文件接管）。
+- 新增 `tests/fnos_api_smoke.py`：假 apiscope Socket 核对 `POST /api/v1/trimapp`、`Bearer`、请求体字段、
+  `reqId` 唯一、`code!=0` 透出错误、无 token 不发请求。
+- `tests/fnos_package_smoke.py` 补齐规范断言：图标圆角/留白/体积、包与入口图标字节一致、权限不写死用户名、
+  共享目录名、网关为主入口、compose 的 `${TRIM_APPDEST}` 挂载、`cmd/` 无硬编码目录、wizard 字段不撞 `TRIM_` 前缀。
+- `tests/prepare_share_smoke.py` 改为端到端验证安装回调，并补「带应用名一层」的共享目录用例。
+
+## 工程整理（含在 v1.2.6 内）
 
 按飞牛开发者平台官方文档做了一轮全量规范对齐（26 个文档页逐项核对），并附上对应测试。
 
