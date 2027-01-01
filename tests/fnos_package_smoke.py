@@ -55,11 +55,11 @@ assert fields == [], fields
 tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
 assert any("无需填写任何路径" in t for t in tips), tips
 
-# 应用设置：仍然可改，但默认留空（留空 = 应用共享目录），不再顶着一串长路径
+# 应用设置：主下载目录可改但默认留空（留空 = 应用共享目录），另外带一个忘记密码时用的重置开关
 steps = json.loads((PKG / "wizard" / "config").read_text())
 items = [i for st in steps for i in st["items"]]
 fields = [i["field"] for i in items if "field" in i]
-assert fields == ["wizard_download_dir"], fields
+assert fields == ["wizard_download_dir", "wizard_reset_panel_password"], fields
 text_item = [i for i in items if i.get("field") == "wizard_download_dir"][0]
 assert text_item.get("initValue") == "", text_item
 assert not any(r.get("required") for r in text_item["rules"]), text_item["rules"]
@@ -68,9 +68,13 @@ for ok in ("", "/vol2/1000/Downloads/139"):
     assert re.match(allow_empty, ok), (allow_empty, ok)
 for bad in ("relative/dir", "/var/apps/x y"):
     assert not re.match(allow_empty, bad), (allow_empty, bad)
+reset_item = [i for i in items if i.get("field") == "wizard_reset_panel_password"][0]
+assert reset_item["type"] == "switch", reset_item
+assert reset_item.get("initValue") == "false", reset_item  # fnpack 只接受字符串初值
 tips = [i["helpText"] for st in steps for i in st["items"] if i.get("type") == "tips"]
 assert any("留空" in t for t in tips), tips
-print("[OK] wizard：安装页不问路径，设置页留空即默认，长路径不再出现")
+assert any("忘记密码" in t for t in tips), tips
+print("[OK] wizard：安装页不问路径，设置页留空即默认，另带忘记密码重置开关")
 
 urls = json.loads((PKG / "app" / "ui" / "config").read_text())[".url"]
 assert set(urls) == {"yun139-downloader.main", "yun139-downloader.port"}, urls
@@ -94,6 +98,8 @@ assert "${wizard_download_dir:-/var/apps/yun139-downloader/share/downloads}:/dow
 assert "${wizard_download_dir2:-/var/apps/yun139-downloader/share/downloads2}:/downloads2" in compose
 assert "shares/" not in compose, "挂载路径要用官方 share 软链"
 assert 'PUID: "${PUID:-}"' in compose and "1000:1001" not in compose
+# 重置开关必须真的注入容器，否则应用设置点了等于没点
+assert 'wizard_reset_panel_password: "${wizard_reset_panel_password:-0}"' in compose, "重置开关没有注入环境变量"
 assert "/var/run/trim_open_gateway_apiscope.socket" in compose
 print("[OK] compose：镜像版本、端口、双下载目录、无写死 PUID")
 

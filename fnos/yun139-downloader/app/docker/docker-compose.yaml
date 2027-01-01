@@ -14,6 +14,9 @@ services:
       FNOS_APP_NAME: yun139-downloader
       NAS_TYPE: fnos
       TRIM_API_TOKEN: ${TRIM_API_TOKEN:-}
+      # 应用设置里的「忘记密码时重置面板密码」开关：打开并保存 → 应用重启时把面板账号置为待设置，
+      # 打开面板重新设置密码即可。只在开关从关变到开的那一次生效（状态记在 data/.panel-reset-switch）。
+      wizard_reset_panel_password: "${wizard_reset_panel_password:-0}"
       # 统一网关：入口把请求转发到 ${TRIM_APPDEST}/app.sock，容器内把它转给 uvicorn 端口。
       # 目录不可写时启动只告警，端口入口照旧可用。
       GATEWAY_SOCK: /app/target/app.sock

@@ -133,7 +133,15 @@ def _hash_password(password: str, salt: bytes | None = None) -> dict:
     }
 
 
-def _write_account(password: str, *, pending: bool = False) -> None:
+def _write_account(password: str, *, pending: bool = False, origin: str = "user") -> None:
+    """写账号文件。
+
+    `origin` 记录密码是谁定的：
+    - `user`：用户在面板上自己设置的（唯一「正常」状态）；
+    - `env`：部署时由 PANEL_PASSWORD / PANEL_PASSWORD_FILE 注入；
+    - 老版本写的文件没有这个字段——那些密码多为随机生成、用户并不知道，
+      升级后一律回到首次设置，避免把人锁在门外。
+    """
     global _loaded
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     old = _state["account"] or {}
@@ -142,6 +150,7 @@ def _write_account(password: str, *, pending: bool = False) -> None:
         "username": old.get("username") or _username(),
         "created_at": old.get("created_at") or now,
         "updated_at": now,
+        "origin": str(origin or "user"),
     }
     if not pending:
         data.update(_hash_password(password))
@@ -234,12 +243,12 @@ def init() -> None:
                     print(f"[启动] 读取 PANEL_PASSWORD_FILE 失败：{exc}", file=sys.stderr, flush=True)
             if preset:
                 validate_password(preset, _username())
-                _write_account(preset, pending=False)
+                _write_account(preset, pending=False, origin="env")
                 _remove_password_file()
                 _loaded = True
                 _state["fresh_password"] = preset
                 return
-            _write_account("", pending=True)
+            _write_account("", pending=True, origin="user")
             _remove_password_file()
             _loaded = True
             return
@@ -248,11 +257,48 @@ def init() -> None:
         _loaded = True
 
 
+LEGACY_ORIGINS = ("user", "env")
+
+
+def _legacy_account(account: dict) -> bool:
+    """老版本账号（没有 origin 标记）视为待首次设置。"""
+    if not account:
+        return False
+    return str(account.get("origin") or "") not in LEGACY_ORIGINS
+
+
 def setup_pending() -> bool:
     """是否等待用户在面板中首次设置密码。"""
     init()
     account = _state.get("account") if isinstance(_state.get("account"), dict) else {}
+    if _legacy_account(account):
+        return True
     return bool(account.get("setup_pending")) or not account.get("hash")
+
+
+def force_setup(reason: str = "") -> bool:
+    """把当前账号置为「待首次设置」（应用设置里的重置开关、忘记密码时用）。
+
+    旧账号文件会改名成 `panel_account.json.reset-<时间戳>` 留档，不做删除；
+    邮箱找回配置跟着保留，改完密码仍然可用。
+    """
+    init()
+    path = account_path()
+    renamed = False
+    if path.exists():
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        try:
+            path.rename(path.with_name(f"{path.name}.reset-{stamp}"))
+            renamed = True
+        except OSError as e:
+            print(f"[重置] 作废旧账号文件失败：{e}", file=sys.stderr, flush=True)
+            return False
+    with _lock:
+        _write_account("", pending=True, origin="user")
+        _state["fresh_password"] = None
+    if reason:
+        print(f"[重置] 面板密码已置为待设置：{reason}", flush=True)
+    return renamed
 
 
 def fresh_password() -> str | None:

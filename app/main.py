@@ -95,6 +95,30 @@ async def lifespan(app: FastAPI):
         print(f"[启动] 已按 PANEL_RESET_PASSWORD 重置面板密码：{reset_pw}\n"
               "[启动] 请立即登录并修改密码，随后移除 PANEL_RESET_PASSWORD。",
               flush=True)
+    # 应用设置里的「忘记密码时重置面板密码」开关（wizard 的 switch，值即环境变量）。
+    # 只在开关从「关」变到「开」的那一次生效：把账号置为待设置，网页上重新设一次即可。
+    _switch = (os.environ.get("wizard_reset_panel_password") or "").strip().lower()
+    _marker = cfgmod.DATA_DIR / ".panel-reset-switch"
+    try:
+        _seen = _marker.read_text("utf-8").strip() if _marker.exists() else ""
+    except OSError:
+        _seen = ""
+    if _switch in ("1", "true", "yes", "on"):
+        if _switch != _seen:
+            auth.force_setup("应用设置里的重置开关已打开")
+            logs.add("warn", "面板密码已按应用设置里的开关重置",
+                     "打开面板会引导重新设置密码；设置完成后把重置开关关掉即可。")
+            print("[启动] 已按「忘记密码时重置面板密码」开关把账号置为待设置；"
+                  "打开面板重新设置密码后，请把这个开关关掉。", flush=True)
+        try:
+            _marker.write_text(_switch, "utf-8")
+        except OSError as e:
+            print(f"[启动] 记录重置开关状态失败：{e}", file=sys.stderr, flush=True)
+    elif _seen:
+        try:
+            _marker.write_text("", "utf-8")
+        except OSError:
+            pass
     auth.init()
     new_password = auth.fresh_password()
     if new_password:
@@ -363,12 +387,12 @@ async def reset_help():
     """忘记密码时该怎么做：给登录页展示，只说明操作，不提供任何绕过入口、也不暴露安装路径。"""
     recovery = auth.recovery_public()
     steps = [
-        "打开飞牛「文件管理」，进入应用数据目录 data（应用中心 → 139 下载器 → 应用文件，"
+        "打开「应用中心 → 139 下载器 → 设置」，把「忘记密码时重置面板密码」开关打开并保存，"
+        "应用会重启并把账号置为待设置；再打开面板就按页面引导重新设置密码，设完记得把开关关掉。",
+        "也可以打开飞牛「文件管理」，进入应用数据目录 data（应用中心 → 139 下载器 → 应用文件，"
         "里面的 panel_account.json 就是账号文件）。",
         "删除 panel_account.json，然后在应用中心把 139 下载器「重启」。",
         "重启后打开面板，按页面引导重新设置密码；不会再生成 panel_password.txt。",
-        "也可以在应用设置里临时加环境变量 PANEL_RESET_PASSWORD=1 再重启，"
-        "启动日志会输出一次性随机密码；重置成功后请把该变量删掉。",
         "若已配置邮箱找回，可直接使用「忘记密码」接收验证码，无需操作 NAS 文件。",
     ]
     return {
