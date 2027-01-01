@@ -14,7 +14,7 @@
 | `ICON.PNG` / `ICON_256.PNG` | 64 / 256 包图标（生成，不入库） |
 | `config/privilege` | `run-as: package`；用户名/用户组不写死，由平台按 `manifest.appname` 生成 |
 | `config/resource` | Docker 项目、`yun139-downloader/downloads` + `downloads2` 共享目录（顶级目录用应用名）、平台配置 API Scope |
-| `wizard/install` / `wizard/config` | 安装向导与应用设置里的「主下载目录」，字段名即注入的环境变量 |
+| `wizard/install` / `wizard/config` | 安装向导只提示默认落点、不收集路径；应用设置里的「主下载目录」默认留空（= 应用共享目录），字段名即注入的环境变量 |
 | `cmd/install_init` … `cmd/config_callback` | 官方规定的 9 个生命周期脚本（含 `cmd/main`），目录里不多放文件；共享目录软链逻辑就在 `cmd/install_callback` 里 |
 | `cmd/main` | 只回 `start`/`stop`/`status`，启停由平台按 docker-project 托管，`status` 探 `/api/version` |
 | `app/docker/docker-compose.yaml` | 镜像、端口、数据卷、fnOS API socket、统一网关 Socket 目录 |
@@ -35,7 +35,7 @@
 |---|---|
 | 配置、任务、日志、密钥 | `/var/apps/yun139-downloader/var/data`（`${TRIM_PKGVAR}/data`） |
 | 下载成品 | 共享空间 `yun139-downloader/downloads`，应用侧挂载点 `/var/apps/yun139-downloader/share/downloads`（文件管理器可见） |
-| 第二个下载落点 | `/var/apps/yun139-downloader/share/downloads2`，安装向导或应用设置里的「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
+| 第二个下载落点 | `/var/apps/yun139-downloader/share/downloads2`，应用设置里「第二下载目录」可换成任意盘（如 `/vol3/1000/Downloads/yun139`），容器内固定 `/downloads2` |
 | 面板端口 | `8500`（`manifest.service_port`） |
 
 v1.0.0 起面板「下载设置 → 下载目录」是下拉框，`GET /api/mounts` 列出容器内挂载点与剩余空间，
